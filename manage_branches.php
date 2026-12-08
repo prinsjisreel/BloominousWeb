@@ -6,6 +6,11 @@
  * latitude, longitude and deliveryRadiusKm. The website checkout, the mobile
  * app checkout and submit_order.php all read these same fields, so a branch
  * added here applies everywhere.
+ *
+ * The physical address is REQUIRED and is turned into map coordinates by the
+ * same OpenStreetMap (Nominatim) lookup the checkout uses, so a branch always
+ * has a real map position. That position is what the delivery radius, the
+ * checkout and the Flora AI "nearest branch" check are measured from.
  */
 if (session_status() === PHP_SESSION_NONE) {
     session_start();
@@ -183,6 +188,12 @@ include 'templates/header.php';
     }
     .bm-link i { color: var(--bm-amber-text); }   /* the small icon keeps the amber accent */
     .bm-link:hover { opacity: 0.75; }
+    .bm-link:disabled { opacity: 0.5; cursor: wait; }
+    .bm-link-row { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+    .bm-geo-status { margin: 0; padding: 10px 14px; border-radius: 12px; font-size: 11px; font-weight: 600; line-height: 1.5; color: var(--text-light); background: var(--surface-alt); border: 1px solid var(--border-color); }
+    .bm-geo-status a { color: var(--bm-amber-text); text-decoration: underline; }
+    .bm-geo-status.bm-ok { border-color: rgba(34, 197, 94, 0.45); }
+    .bm-geo-status.bm-warn { border-color: rgba(245, 158, 11, 0.55); color: var(--bm-amber-text); }
     .bm-error {
         margin: 0;
         padding: 10px 14px;
@@ -258,24 +269,31 @@ include 'templates/header.php';
                     <p class="bm-hint">Internal identifier. Use lowercase and underscores only.</p>
                 </div>
                 <div>
-                    <label class="bm-label" for="branchLocation">Physical Address</label>
-                    <input type="text" id="branchLocation" placeholder="e.g., SM Marilao, Bulacan" class="bm-input">
+                    <label class="bm-label" for="branchLocation">Physical Address *</label>
+                    <input type="text" id="branchLocation" required placeholder="e.g., SM Marilao, Ibayo, Marilao, Bulacan" class="bm-input">
+                    <p class="bm-hint">Include the barangay, city and province. The map position below is detected from this address.</p>
                 </div>
 
                 <div class="bm-row">
                     <div>
                         <label class="bm-label" for="branchLat">Latitude *</label>
-                        <input type="number" step="any" id="branchLat" required placeholder="14.7573" class="bm-input">
+                        <input type="number" step="any" id="branchLat" placeholder="Auto-filled from the address" class="bm-input">
                     </div>
                     <div>
                         <label class="bm-label" for="branchLng">Longitude *</label>
-                        <input type="number" step="any" id="branchLng" required placeholder="120.9439" class="bm-input">
+                        <input type="number" step="any" id="branchLng" placeholder="Auto-filled from the address" class="bm-input">
                     </div>
                 </div>
 
-                <button type="button" onclick="useMyLocation()" class="bm-link">
-                    <i class="fa-solid fa-location-crosshairs mr-1"></i> Use my current location
-                </button>
+                <div class="bm-link-row">
+                    <button type="button" id="detectBtn" onclick="detectFromAddress()" class="bm-link">
+                        <i class="fa-solid fa-magnifying-glass-location mr-1"></i> Detect from address
+                    </button>
+                    <button type="button" id="myLocBtn" onclick="useMyLocation()" class="bm-link">
+                        <i class="fa-solid fa-location-crosshairs mr-1"></i> Use my current location
+                    </button>
+                </div>
+                <p id="geoStatus" class="bm-geo-status bm-hidden"></p>
 
                 <div>
                     <label class="bm-label" for="branchRadius">Delivery Radius (km) *</label>
@@ -308,6 +326,15 @@ include 'templates/header.php';
     const MIN_RADIUS_KM = 0.5;
     const MAX_RADIUS_KM = 200;
 
+    // Same address lookup the customer checkout uses (templates/checkout.php),
+    // so a branch pin and a customer's address are placed by the same map.
+    const NOMINATIM_BASE = 'https://nominatim.openstreetmap.org';
+
+    // If the typed address and the saved pin are further apart than this,
+    // the admin is asked to confirm before saving (catches a pin taken from
+    // the wrong place, e.g. "Use my current location" pressed at home).
+    const PIN_MISMATCH_KM = 5;
+
     // Latest branch data, keyed by id. Edit reads from here instead of
     // having the name/address pasted into the HTML -- that pasting broke
     // on any name containing an apostrophe (e.g. "Rose's Garden").
@@ -316,6 +343,10 @@ include 'templates/header.php';
     // null = the modal is in "add" mode; a branch id = "editing that branch".
     // One variable decides the mode, so the modal can't get stuck halfway.
     let editingBranchId = null;
+
+    // The address text the current pin was detected from. If the admin edits
+    // the address afterwards, the pin may be stale and we tell them.
+    let detectedForAddress = '';
 
     // Makes any text safe to print inside HTML (names/addresses can contain < > & quotes).
     function esc(value) {
@@ -335,6 +366,8 @@ include 'templates/header.php';
         branchForm.reset();
         showFormError('');
         branchIdInput.disabled = false;
+        detectedForAddress = '';
+        setGeoStatus('');
         modalTitle.innerText = 'New Branch';
         submitBtn.innerText = 'Create Store Space';
     }
@@ -371,20 +404,166 @@ include 'templates/header.php';
         if (e.target === addModal) closeModal();   // only the dark area, not the panel
     });
 
-    function useMyLocation() {
-        if (!navigator.geolocation) {
-            showFormError('This browser cannot share your location. Please type the latitude and longitude.');
+    // ---------- map position helpers ----------
+
+    // type: '' hides the box, 'ok' green, 'warn' amber, 'info' neutral.
+    // `html` is built from escaped text only.
+    function setGeoStatus(html, type) {
+        const box = document.getElementById('geoStatus');
+        box.innerHTML = html || '';
+        box.className = 'bm-geo-status' + (html ? '' : ' bm-hidden')
+            + (type === 'ok' ? ' bm-ok' : type === 'warn' ? ' bm-warn' : '');
+    }
+
+    function submitLabel() {
+        return editingBranchId ? 'Update Regional Node' : 'Create Store Space';
+    }
+
+    // Straight-line distance in km (same idea as Geolocator.distanceBetween in the app).
+    function haversineKm(lat1, lng1, lat2, lng2) {
+        const rad = d => d * Math.PI / 180;
+        const dLat = rad(lat2 - lat1), dLng = rad(lng2 - lng1);
+        const a = Math.sin(dLat / 2) ** 2 +
+                  Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLng / 2) ** 2;
+        return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    }
+
+    function mapLink(lat, lng) {
+        return `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}`;
+    }
+
+    // Looks the address up on OpenStreetMap (Philippines only).
+    // Returns {lat, lng, label} or null when nothing was found / the lookup failed.
+    async function geocodeAddress(address) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10000);
+        try {
+            const res = await fetch(
+                `${NOMINATIM_BASE}/search?format=jsonv2&limit=1&countrycodes=ph&q=${encodeURIComponent(address)}`,
+                { signal: controller.signal, headers: { 'Accept': 'application/json' } }
+            );
+            if (!res.ok) return null;
+            const data = await res.json();
+            if (!Array.isArray(data) || !data.length) return null;
+            const lat = parseFloat(data[0].lat), lng = parseFloat(data[0].lon);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+            return { lat, lng, label: data[0].display_name || '', kind: data[0].addresstype || data[0].type || '' };
+        } catch (err) {
+            console.warn('Address lookup failed:', err);
+            return null;
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    // The address as typed, then simpler versions of it. A very specific address
+    // (a business name, "Sta." for Santa...) often finds nothing, or only the whole
+    // province, so we also try it without the business name and with Sta./Sto. written out.
+    function addressVariants(raw) {
+        const clean = String(raw || '').replace(/\s+/g, ' ').trim()
+            .replace(/\bSta\.?(?=\s)/gi, 'Santa').replace(/\bSto\.?(?=\s)/gi, 'Santo');
+        const out = [clean];
+        const parts = clean.split(/\s[-–]\s|,/).map(x => x.trim()).filter(Boolean);
+        if (parts.length > 1) out.push(parts.slice(1).join(', '));
+        const words = clean.replace(/,/g, ' ').split(' ').filter(Boolean);
+        if (words.length >= 4) out.push(words.slice(-3).join(' '));
+        if (words.length >= 3) out.push(words.slice(-2).join(' '));
+        const seen = {};
+        return out.filter(v => v.length >= 5 && !seen[v.toLowerCase()] && (seen[v.toLowerCase()] = true)).slice(0, 4);
+    }
+
+    // A result that is only a province / region is not a branch position.
+    function isTooBroad(found) {
+        return ['state', 'province', 'region', 'county', 'state_district'].includes(found.kind);
+    }
+
+    // Tries each version of the address (1 request per second, Nominatim's rule)
+    // and returns the first result that is a real place, not just the province.
+    async function geocodeWithFallback(address) {
+        const variants = addressVariants(address);
+        for (let i = 0; i < variants.length; i++) {
+            if (i > 0) await new Promise(r => setTimeout(r, 1100));
+            setGeoStatus('<i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Looking up the address... (try ' + (i + 1) + ' of ' + variants.length + ')');
+            const found = await geocodeAddress(variants[i]);
+            if (found && !isTooBroad(found)) { found.usedText = variants[i]; return found; }
+        }
+        return null;
+    }
+
+    // Writes a found position into the two coordinate boxes.
+    function fillCoordinates(lat, lng) {
+        document.getElementById('branchLat').value = Number(lat.toFixed(6));
+        document.getElementById('branchLng').value = Number(lng.toFixed(6));
+    }
+
+    const NOT_FOUND_MESSAGE =
+        'We could not find this address on the map. Add the barangay, city and province, ' +
+        'or press "Use my current location" while you are at the branch.';
+
+    // "Detect from address" button: address text -> latitude + longitude.
+    async function detectFromAddress() {
+        showFormError('');
+        const address = document.getElementById('branchLocation').value.trim();
+        if (address.length < 8) {
+            showFormError('Please type the full physical address first (barangay, city, province).');
             return;
         }
-        navigator.geolocation.getCurrentPosition(
-            pos => {
-                document.getElementById('branchLat').value = pos.coords.latitude;
-                document.getElementById('branchLng').value = pos.coords.longitude;
-                showFormError('');
-            },
-            () => showFormError('Could not get your location. Please type the latitude and longitude.')
+        const btn = document.getElementById('detectBtn');
+        btn.disabled = true;
+        setGeoStatus('<i class="fa-solid fa-circle-notch fa-spin mr-1"></i> Looking up the address...');
+        const found = await geocodeWithFallback(address);
+        btn.disabled = false;
+
+        if (!found) {
+            // Shown right under the buttons (the red form error sits at the bottom
+            // of the form, where it is easy to miss).
+            setGeoStatus('<i class="fa-solid fa-triangle-exclamation mr-1"></i> ' + esc(NOT_FOUND_MESSAGE), 'warn');
+            return;
+        }
+        fillCoordinates(found.lat, found.lng);
+        detectedForAddress = address;
+        setGeoStatus(
+            `<i class="fa-solid fa-circle-check mr-1"></i> Found: ${esc(found.label)}<br>` +
+            `Please check that the pin is right: <a href="${mapLink(found.lat, found.lng)}" target="_blank" rel="noopener">view on map</a>.`,
+            'ok'
         );
     }
+
+    // "Use my current location" button: best when the admin is standing at the branch.
+    function useMyLocation() {
+        if (!navigator.geolocation) {
+            showFormError('This browser cannot share your location. Please use "Detect from address" instead.');
+            return;
+        }
+        const btn = document.getElementById('myLocBtn');
+        btn.disabled = true;
+        navigator.geolocation.getCurrentPosition(
+            pos => {
+                btn.disabled = false;
+                fillCoordinates(pos.coords.latitude, pos.coords.longitude);
+                detectedForAddress = document.getElementById('branchLocation').value.trim();
+                showFormError('');
+                setGeoStatus(
+                    `<i class="fa-solid fa-circle-check mr-1"></i> Position taken from this device (accuracy about ${Math.round(pos.coords.accuracy)} m). ` +
+                    `Only use this when you are at the branch. <a href="${mapLink(pos.coords.latitude, pos.coords.longitude)}" target="_blank" rel="noopener">view on map</a>.`,
+                    'ok'
+                );
+            },
+            () => {
+                btn.disabled = false;
+                showFormError('Could not get your location. Please use "Detect from address" instead.');
+            },
+            { enableHighAccuracy: true, timeout: 15000 }
+        );
+    }
+
+    // The pin was made for one address; if the address text changes, say so.
+    document.getElementById('branchLocation').addEventListener('input', e => {
+        const hasPin = document.getElementById('branchLat').value !== '' && document.getElementById('branchLng').value !== '';
+        if (hasPin && detectedForAddress && e.target.value.trim() !== detectedForAddress) {
+            setGeoStatus('<i class="fa-solid fa-triangle-exclamation mr-1"></i> The address changed. Press "Detect from address" to update the map position.', 'warn');
+        }
+    });
 
     // One rule for add AND edit, so they can never disagree.
     // Returns {error} or {lat, lng, radius}.
@@ -438,6 +617,14 @@ include 'templates/header.php';
                 ? `<i class="fa-solid fa-bullseye mr-2 bm-accent"></i>Delivers within <b class="bm-strong">${esc(radius)} km</b>`
                 : `<i class="fa-solid fa-triangle-exclamation mr-2 bm-accent"></i><span class="bm-accent">No radius set - delivers anywhere. Edit to set one.</span>`;
 
+            // A branch with no real map position cannot be measured against a
+            // customer's address (checkout) or location (Flora AI).
+            const bLat = Number(data.latitude), bLng = Number(data.longitude);
+            const hasCoords = Number.isFinite(bLat) && Number.isFinite(bLng) && !(bLat === 0 && bLng === 0);
+            const coordsHtml = hasCoords
+                ? ''
+                : `<p class="bm-address text-xs font-semibold leading-relaxed mt-3"><i class="fa-solid fa-triangle-exclamation mr-2 bm-accent"></i><span class="bm-accent">No map position yet - distance checks cannot use this branch. Edit and detect it from the address.</span></p>`;
+
             html += `
                 <div class="card p-8 group relative">
                     <div class="flex justify-between items-start mb-6">
@@ -465,6 +652,7 @@ include 'templates/header.php';
                     <p class="bm-address text-xs font-semibold leading-relaxed mt-3">
                         ${radiusHtml}
                     </p>
+                    ${coordsHtml}
 
                     <div class="bm-divider mt-8 pt-6 flex justify-between items-center">
                         <div class="flex items-center gap-2">
@@ -502,6 +690,11 @@ include 'templates/header.php';
         const hasCoords = Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
         document.getElementById('branchLat').value = hasCoords ? lat : '';
         document.getElementById('branchLng').value = hasCoords ? lng : '';
+        // The saved pin belongs to the saved address.
+        detectedForAddress = hasCoords ? (data.location || data.address || '').trim() : '';
+        if (!hasCoords) {
+            setGeoStatus('<i class="fa-solid fa-triangle-exclamation mr-1"></i> This branch has no map position yet. Press "Detect from address".', 'warn');
+        }
         const radius = Number(data.deliveryRadiusKm);
         document.getElementById('branchRadius').value = Number.isFinite(radius) && radius > 0 ? radius : '';
 
@@ -521,11 +714,55 @@ include 'templates/header.php';
             showFormError('Please enter the branch name.');
             return;
         }
+        if (bLoc.length < 8) {
+            showFormError('Please enter the full physical address (barangay, city, province). The branch map position is detected from it.');
+            return;
+        }
+
+        // Step 1: no position typed or detected yet -> detect it from the address now.
+        let justDetected = false;
+        const hasPinTyped = document.getElementById('branchLat').value.trim() !== ''
+                         && document.getElementById('branchLng').value.trim() !== '';
+        if (!hasPinTyped) {
+            submitBtn.disabled = true;
+            submitBtn.innerText = 'Detecting location...';
+            const found = await geocodeAddress(bLoc);
+            submitBtn.disabled = false;
+            submitBtn.innerText = submitLabel();
+            if (!found) {
+                showFormError(NOT_FOUND_MESSAGE);
+                return;
+            }
+            fillCoordinates(found.lat, found.lng);
+            detectedForAddress = bLoc;
+            justDetected = true;
+        }
 
         const geo = readGeoFields();
         if (geo.error) {
             showFormError(geo.error);
             return;
+        }
+
+        // Step 2: a pin was typed or taken from a device. Make sure it really is
+        // near the typed address, otherwise customers get measured from the wrong place.
+        if (!justDetected) {
+            submitBtn.disabled = true;
+            submitBtn.innerText = 'Checking location...';
+            const check = await geocodeAddress(bLoc);
+            submitBtn.disabled = false;
+            submitBtn.innerText = submitLabel();
+            if (check) {
+                const km = haversineKm(geo.lat, geo.lng, check.lat, check.lng);
+                if (km > PIN_MISMATCH_KM &&
+                    !confirm(`The map position is about ${km.toFixed(1)} km away from where this address was found on the map.\n\nPress Cancel to fix it, or OK to save it as it is.`)) {
+                    setGeoStatus(
+                        `<i class="fa-solid fa-triangle-exclamation mr-1"></i> The pin is about ${km.toFixed(1)} km from the address. Press "Detect from address" to use the address position.`,
+                        'warn'
+                    );
+                    return;
+                }
+            }
         }
 
         // `location` (web) and `address` (app) are kept identical on purpose.

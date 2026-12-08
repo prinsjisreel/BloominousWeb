@@ -73,6 +73,38 @@ class PaymentHelper
         return rtrim($url, '/');
     }
 
+    /**
+     * Where PayMongo sends the customer back after paying.
+     *
+     * Normally that is APP_URL. But if the customer is on a different address
+     * (for example testing on http://localhost/BLOOM while APP_URL is the live
+     * domain), their login session does not exist on APP_URL and they would land
+     * on the login page. So the browser tells us where it is, and we accept that
+     * ONLY when it is safe: the same host as APP_URL, or localhost / 127.0.0.1.
+     * Anything else falls back to APP_URL, so nobody can point the return link
+     * at another website.
+     */
+    public static function returnBaseUrl(string $requested): string
+    {
+        $default = self::baseUrl();
+        $requested = rtrim(trim($requested), '/');
+        if ($requested === '') {
+            return $default;
+        }
+        $parts = parse_url($requested);
+        $scheme = strtolower($parts['scheme'] ?? '');
+        $host = strtolower($parts['host'] ?? '');
+        if (!in_array($scheme, ['http', 'https'], true) || $host === '' || isset($parts['user']) || isset($parts['query']) || isset($parts['fragment'])) {
+            return $default;
+        }
+        $defaultHost = strtolower((string) (parse_url($default, PHP_URL_HOST) ?? ''));
+        $isLocal = in_array($host, ['localhost', '127.0.0.1'], true);
+        if ($host === $defaultHost || ($isLocal && $scheme === 'http')) {
+            return $requested;
+        }
+        return $default;
+    }
+
     private static function secretKey(): string
     {
         $key = getenv('PAYMONGO_SECRET_KEY');
@@ -142,7 +174,7 @@ class PaymentHelper
             throw new InvalidArgumentException('Online payments require a total of at least PHP 20.00.');
         }
 
-        $base = self::baseUrl();
+        $base = self::returnBaseUrl((string) ($order['returnBase'] ?? ''));
         $orderIdParam = rawurlencode($order['orderId']);
         $invoiceId = $order['invoiceId'] ?: $order['orderId'];
 

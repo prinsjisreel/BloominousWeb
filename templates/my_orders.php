@@ -123,6 +123,25 @@ if (!$user_id) {
         .rate-submit { width: 100%; margin-top: 18px; padding: 14px; border-radius: 12px; border: none; background: var(--accent); color: #fff; font-weight: 700; font-size: 0.85rem; cursor: pointer; }
         .rate-submit:disabled { opacity: 0.5; cursor: not-allowed; }
 
+        /* ============ RECEIPT MODAL ============ */
+        #receiptOverlay { display: none; position: fixed; inset: 0; background: rgba(20,20,30,0.55); z-index: 100; align-items: center; justify-content: center; padding: 20px; }
+        #receiptOverlay.show { display: flex; }
+        .receipt-card { background: #fff; border-radius: 20px; padding: 28px 26px; width: 100%; max-width: 420px; max-height: 90vh; overflow-y: auto; box-shadow: 0 30px 60px rgba(0,0,0,0.15); color: #374151; }
+        .receipt-title { text-align: center; font-weight: 800; font-size: 1.3rem; letter-spacing: 1px; color: #1f2937; }
+        .receipt-sub { text-align: center; font-size: 0.72rem; color: #9ca3af; letter-spacing: 1px; margin-top: 2px; }
+        .receipt-badge { display: block; width: fit-content; margin: 12px auto 0; padding: 5px 12px; border-radius: 9999px; font-size: 0.62rem; font-weight: 800; letter-spacing: 0.5px; background: #fef3c7; color: #b45309; }
+        .receipt-badge.done { background: #dcfce7; color: #15803d; }
+        .receipt-divider { border-top: 1px dashed #d1d5db; margin: 14px 0; }
+        .receipt-row { display: flex; justify-content: space-between; gap: 12px; font-size: 0.8rem; padding: 3px 0; }
+        .receipt-row span:first-child { color: #9ca3af; }
+        .receipt-row span:last-child { font-weight: 700; color: #1f2937; text-align: right; }
+        .receipt-item { display: flex; justify-content: space-between; gap: 12px; font-size: 0.82rem; padding: 4px 0; }
+        .receipt-item small { display: block; color: #9ca3af; font-size: 0.7rem; }
+        .receipt-total { display: flex; justify-content: space-between; align-items: baseline; margin-top: 6px; font-weight: 800; }
+        .receipt-total strong { color: #16a34a; font-size: 1.15rem; }
+        .receipt-heading { font-size: 0.62rem; font-weight: 800; letter-spacing: 1.2px; color: #9ca3af; text-transform: uppercase; margin-bottom: 6px; }
+        .receipt-thanks { text-align: center; font-size: 0.75rem; color: #9ca3af; }
+
         /* Small toast for Buy Again / errors */
         #ordersToast { position: fixed; bottom: 28px; left: 50%; transform: translateX(-50%) translateY(20px); background: #1f2937; color: #fff; padding: 12px 22px; border-radius: 9999px; font-size: 0.82rem; font-weight: 600; opacity: 0; pointer-events: none; transition: 0.25s; z-index: 120; }
         #ordersToast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
@@ -133,12 +152,14 @@ if (!$user_id) {
             .btn-solid, .btn-outline { min-width: 0; flex: 1; }
         }
     </style>
+    <!-- Responsive layer for phones/tablets (customer pages) -->
+    <link rel="stylesheet" href="../assets/css/bloom-responsive-customer.css?v=<?php echo @filemtime(__DIR__ . '/../assets/css/bloom-responsive-customer.css') ?: 1; ?>">
 </head>
 <body>
 
 <!-- Same white nav as shop.php -->
-<nav class="bg-white py-4 shadow-sm sticky top-0 z-50">
-    <div class="max-w-7xl mx-auto px-4 flex justify-between items-center">
+<nav id="shopNav" class="bg-white py-4 shadow-sm sticky top-0 z-50">
+    <div class="shop-nav-inner max-w-7xl mx-auto px-4 flex justify-between items-center">
         <a href="landing_page.php" class="flex items-center gap-2">
             <img src="../assets/images/asset.jpg" alt="BLOOM" class="h-8 object-contain">
             <h1 class="text-xl font-black italic tracking-tighter text-orange-500">BLOOM</h1>
@@ -197,6 +218,16 @@ if (!$user_id) {
         <div class="text-right text-[10px] font-bold text-gray-400 mt-1"><span id="rateCharCount">0</span>/500</div>
 
         <button type="button" id="rateSubmitBtn" class="rate-submit" disabled onclick="submitReview()">Submit Rating</button>
+    </div>
+</div>
+
+<!-- RECEIPT MODAL: opened by the "View Receipt" button on every order card -->
+<div id="receiptOverlay">
+    <div class="receipt-card">
+        <div class="flex justify-end" style="margin-bottom:-8px;">
+            <button type="button" onclick="closeReceipt()" class="text-gray-300 hover:text-gray-500 text-xl" aria-label="Close receipt"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+        <div id="receiptBody"></div>
     </div>
 </div>
 
@@ -319,11 +350,15 @@ if (!$user_id) {
         if (RECEIVED_STATUSES.includes(status)) return 'received';
         if (DELIVERING_STATUSES.includes(status)) return 'to_deliver';
 
+        // Same rule as the app (orderBucketFor): an order that is still 'pending' has not been
+        // started yet, so it is To Pay - whether it is COD or an e-wallet that is not paid yet.
+        // As soon as it is paid, or the shop starts working on it (processing, prepared...),
+        // it moves to To Ship.
         const paymentStatus = String(o.paymentStatus || o.payment_status || '').toLowerCase();
-        const paymentMethod = String(o.payment_method || o.paymentMethod || '').toLowerCase();
-        const isOnlinePayment = ONLINE_PAYMENT_METHODS.includes(paymentMethod);
-        const paymentUnresolved = paymentStatus.includes('pending') || paymentStatus.includes('awaiting');
-        return (isOnlinePayment && paymentUnresolved) ? 'to_pay' : 'to_ship';
+        if (status === 'pending' || status === '') {
+            return paymentStatus === 'paid' ? 'to_ship' : 'to_pay';
+        }
+        return 'to_ship';
     }
 
     // Items in a received order that can still be rated (have an id, no review yet).
@@ -392,7 +427,7 @@ if (!$user_id) {
     function emptyStateHtml() {
         const messages = {
             all: ['No orders yet', 'Ready to brighten someone\'s day?'],
-            to_pay: ['Nothing to pay', 'Orders waiting for GCash/Maya payment show up here.'],
+            to_pay: ['Nothing to pay', 'New orders that are waiting to be paid or confirmed show up here.'],
             to_ship: ['Nothing to ship', 'Orders being prepared by the florist show up here.'],
             to_deliver: ['Nothing on the way', 'Orders out for delivery show up here.'],
             to_rate: ['All caught up!', 'Received items waiting for your rating show up here.'],
@@ -455,15 +490,17 @@ if (!$user_id) {
         const trackBtn = `<a class="btn-outline" href="../track_order.php?id=${encodeURIComponent(o.id)}">Track Order</a>`;
         const cancelBtn = canCancel ? `<button class="btn-outline danger" onclick="cancelOrder('${o.id}')">Cancel Order</button>` : '';
         const buyAgainBtn = `<button class="btn-solid" onclick="buyAgain('${o.id}', this)">Buy Again</button>`;
+        // The receipt is there from To Pay all the way to Completed (COD or e-wallet, paid or not).
+        const receiptBtn = `<button class="btn-outline" onclick="openReceipt('${o.id}')"><i class="fa-solid fa-receipt mr-1"></i>View Receipt</button>`;
         const rateAllBtn = stage === 'to_rate'
             ? `<button class="btn-solid" onclick="openFirstUnrated('${o.id}')">Rate</button>`
             : '';
 
         let actions = '';
-        if (stage === 'to_pay' || stage === 'to_ship') actions = cancelBtn + trackBtn;
-        else if (stage === 'to_deliver') actions = trackBtn;
-        else if (stage === 'to_rate') actions = rateAllBtn + trackBtn;
-        else if (stage === 'completed') actions = buyAgainBtn + trackBtn;
+        if (stage === 'to_pay' || stage === 'to_ship') actions = cancelBtn + receiptBtn + trackBtn;
+        else if (stage === 'to_deliver') actions = receiptBtn + trackBtn;
+        else if (stage === 'to_rate') actions = rateAllBtn + receiptBtn + trackBtn;
+        else if (stage === 'completed') actions = buyAgainBtn + receiptBtn + trackBtn;
         else if (stage === 'cancelled') actions = buyAgainBtn;
 
         return `
@@ -607,6 +644,105 @@ if (!$user_id) {
             const target = unratedItems(order)[0];
             if (target) openRateModal(orderId, order.items.indexOf(target));
         };
+
+        // ------------------------------------------------------------
+        // RECEIPT (mirrors the app's "View Receipt" sheet)
+        // The order document is read from latestOrders, the live list this
+        // page already keeps, so nothing extra is fetched.
+        // ------------------------------------------------------------
+        function receiptDate(v) {
+            const d = v && v.toDate ? v.toDate() : (v ? new Date(v) : null);
+            return d && !isNaN(d) ? d.toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+        }
+        function receiptSchedule(s) {
+            if (!s || typeof s !== 'object') return '';
+            if (s.mode !== 'scheduled') return s.time ? 'As soon as possible, by ' + s.time : 'As soon as possible';
+            return [s.date, s.slot].filter(Boolean).join(', ') || 'Scheduled';
+        }
+        function receiptRow(label, value) {
+            return value ? `<div class="receipt-row"><span>${escapeHtml(label)}</span><span>${escapeHtml(value)}</span></div>` : '';
+        }
+        window.openReceipt = function(orderId) {
+            const o = (latestOrders || []).find(x => x.id === orderId);
+            if (!o) return;
+            const stage = orderStage(o);
+            const method = String(o.payment_method || o.paymentMethod || '').toLowerCase();
+            const methodText = ({ gcash: 'GCash', maya: 'Maya', paymaya: 'Maya', cod: 'Cash on Delivery' })[method] || method.toUpperCase();
+            const payStatus = o.paymentStatus || o.payment_status || '';
+
+            // The badge says where the order is right now.
+            const badges = {
+                to_pay: [method === 'cod' ? 'PAY ON DELIVERY (COD)' : 'AWAITING PAYMENT', false],
+                to_ship: [method === 'cod' ? 'PAY ON DELIVERY (COD)' : 'PREPARING YOUR ORDER', false],
+                to_deliver: ['OUT FOR DELIVERY', false],
+                to_rate: ['DELIVERED', true],
+                completed: ['COMPLETED', true],
+                cancelled: ['CANCELLED', false]
+            };
+            const [badgeText, badgeDone] = badges[stage] || ['', false];
+
+            const items = Array.isArray(o.items) ? o.items : [];
+            let subtotal = 0;
+            const itemsHtml = items.map(item => {
+                const qty = itemQty(item);
+                const price = parseFloat(item.price) || 0;
+                subtotal += price * qty;
+                return `<div class="receipt-item"><div>${escapeHtml(item.name || 'Item')}<small>${qty} x ${formatPeso(price)}</small></div><div>${formatPeso(price * qty)}</div></div>`;
+            }).join('') || '<div class="receipt-row"><span>No item details saved for this order.</span></div>';
+
+            // Money lines. Fee = the saved shipping fee; labor (AR bouquets) is saved by the server;
+            // anything left between the lines and the total is a discount.
+            const total = parseFloat(o.total_price ?? o.total_amount ?? 0) || subtotal;
+            const labor = parseFloat(o.laborCost) || 0;
+            const savedFee = o.shipping_fee ?? o.shippingFee ?? o.deliveryFee ?? o.delivery_fee;
+            const fee = savedFee !== undefined && savedFee !== null ? (parseFloat(savedFee) || 0) : Math.max(total - subtotal - labor, 0);
+            const discount = Math.max(subtotal + labor + fee - total, 0);
+
+            // The courier is only printed once the order is on its way or already delivered.
+            const showCourier = stage === 'to_deliver' || stage === 'to_rate' || stage === 'completed';
+            const courier = showCourier ? (o.courierName || '') : '';
+            const receivedBy = showCourier ? (o.podRecipient || '') : '';
+
+            const customer = o.customer_name || o.customerName || o.recipientName || '';
+            const phone = o.phone || o.customer_phone || '';
+            const address = o.address || o.shipping_address || o.shippingAddress || o.delivery_address || '';
+
+            document.getElementById('receiptBody').innerHTML = `
+                <div class="receipt-title">BLOOMINOUS</div>
+                <div class="receipt-sub">Order Receipt</div>
+                ${badgeText ? `<span class="receipt-badge ${badgeDone ? 'done' : ''}">${escapeHtml(badgeText)}</span>` : ''}
+                <div class="receipt-divider"></div>
+                ${receiptRow('Order No.', '#' + (o.invoiceId || o.id))}
+                ${receiptRow('Order placed', receiptDate(o.timestamp || o.createdAt))}
+                ${receiptRow('Payment', methodText ? methodText + (payStatus ? ' (' + payStatus + ')' : '') : '')}
+                ${receiptRow('Delivery', receiptSchedule(o.deliverySchedule))}
+                <div class="receipt-divider"></div>
+                ${itemsHtml}
+                <div class="receipt-divider"></div>
+                ${receiptRow('Subtotal', formatPeso(subtotal))}
+                ${labor > 0 ? receiptRow('Labor', formatPeso(labor)) : ''}
+                ${receiptRow('Delivery fee', formatPeso(fee))}
+                ${discount > 0.009 ? receiptRow('Discount', '-' + formatPeso(discount)) : ''}
+                <div class="receipt-total"><span>TOTAL</span><strong>${formatPeso(total)}</strong></div>
+                ${(customer || phone || address) ? `
+                    <div class="receipt-divider"></div>
+                    <div class="receipt-heading">Deliver to</div>
+                    <div style="font-size:0.82rem;">
+                        ${customer ? `<div style="font-weight:700;">${escapeHtml(customer)}</div>` : ''}
+                        ${phone ? `<div style="color:#6b7280;">${escapeHtml(phone)}</div>` : ''}
+                        ${address ? `<div style="color:#6b7280;">${escapeHtml(address)}</div>` : ''}
+                    </div>` : ''}
+                ${(courier || receivedBy) ? `<div style="margin-top:8px;">${receiptRow('Courier', courier)}${receiptRow('Received by', receivedBy)}</div>` : ''}
+                <div class="receipt-divider"></div>
+                <div class="receipt-thanks">Thank you for shopping with Bloominous 🌸</div>`;
+            document.getElementById('receiptOverlay').classList.add('show');
+        };
+        window.closeReceipt = function() {
+            document.getElementById('receiptOverlay').classList.remove('show');
+        };
+        document.getElementById('receiptOverlay').addEventListener('click', (e) => {
+            if (e.target.id === 'receiptOverlay') closeReceipt();
+        });
 
         window.closeRateModal = function() {
             rateTarget = null;

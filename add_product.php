@@ -236,6 +236,7 @@ include 'templates/header.php';
                         <option value="Sympathy Flowers">Sympathy Flowers</option>
                         <option value="Wedding Flowers">Wedding Flowers</option>
                         <option value="Single Stems">Single Stems</option>
+                        <option value="Bundle">Bundle</option>
                     </select>
                 </div>
 

@@ -25,6 +25,9 @@
         a.btn:hover, button.btn:hover { background: #d97706; transform: translateY(-5px); box-shadow: 0 20px 45px rgba(217, 119, 6, 0.3); }
         .spinner { width: 40px; height: 40px; border: 4px solid #f0f0f0; border-top-color: var(--primary); border-radius: 50%; margin: 0 auto 1.5rem; animation: spin 0.8s linear infinite; }
         @keyframes spin { to { transform: rotate(360deg); } }
+    
+        /* Responsive: less padding on phones so the card never exceeds the screen */
+        @media (max-width: 480px) { .card { padding: 2rem 1.25rem; border-radius: 28px; } }
     </style>
 </head>
 <body>

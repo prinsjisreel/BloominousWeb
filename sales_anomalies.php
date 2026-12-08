@@ -10,6 +10,13 @@ $isAdminUser = in_array($user_role, ['admin', 'super-admin'], true);
 include 'templates/header.php';
 ?>
 <style>
+    /* The anomaly log scrolls inside its own box so the admin does not have to scroll the whole page
+       to reach the Detection Settings underneath. */
+    #anomaliesGrid { max-height: 640px; overflow-y: auto; padding-right: 8px; margin-bottom: 2rem; scrollbar-width: thin; scrollbar-color: rgba(245, 158, 11, 0.55) transparent; }
+    #anomaliesGrid::-webkit-scrollbar { width: 8px; }
+    #anomaliesGrid::-webkit-scrollbar-track { background: transparent; }
+    #anomaliesGrid::-webkit-scrollbar-thumb { background: rgba(245, 158, 11, 0.55); border-radius: 8px; }
+    @media (max-width: 768px) { #anomaliesGrid { max-height: 70vh; padding-right: 4px; } }
     .risk-badge { font-size: 0.65rem; font-weight: 900; padding: 6px 14px; border-radius: 20px; text-transform: uppercase; letter-spacing: 1px; display: inline-flex; align-items: center; gap: 6px; }
     .risk-low { background: #e8f8f0; color: #14532d; border: 1px solid #bbf7d0; }
     .risk-medium { background: #fffbeb; color: #78350f; border: 1px solid #fef3c7; }
@@ -19,6 +26,16 @@ include 'templates/header.php';
     .filter-btn { padding: 8px 18px; border-radius: 20px; font-size: 0.72rem; font-weight: 800; text-transform: uppercase; border: 1px solid var(--border-color); background: var(--surface); color: #999; cursor: pointer; transition: 0.2s; }
     .filter-btn.active { background: #111827; color: #fff; border-color: #111827; }
     .config-input { width: 100%; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--surface-alt); color: var(--text-main); font-weight: 700; font-size: 0.85rem; outline: none; }
+    .peak-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+    .peak-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .peak-row .peak-field { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 150px; }
+    .peak-row .peak-field span { font-size: 0.62rem; font-weight: 800; color: #999; text-transform: uppercase; letter-spacing: 1px; }
+    .peak-row .config-input { cursor: pointer; }
+    .peak-remove { background: transparent; border: 1px solid #fca5a5; color: #dc2626; border-radius: 10px; width: 36px; height: 36px; cursor: pointer; flex-shrink: 0; }
+    .peak-remove:hover { background: rgba(220, 38, 38, 0.1); }
+    .peak-add { background: transparent; border: 1px dashed #f59e0b; color: #d97706; border-radius: 10px; padding: 8px 14px; font-size: 0.7rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.5px; cursor: pointer; }
+    .peak-add:hover { background: rgba(245, 158, 11, 0.1); }
+    .peak-empty { font-size: 0.72rem; color: #999; font-style: italic; }
     .config-input:focus { border-color: #7380ec; background: var(--surface); }
     .config-label { display: flex; align-items: center; gap: 6px; font-size: 0.62rem; font-weight: 800; color: #999; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px; }
     /* Detection Settings panel (was an inline style="" on the div) */
@@ -103,6 +120,12 @@ include 'templates/header.php';
         </div>
     </div>
 
+    <!-- Cancellation approvals (Stage 3): employees who reached the Severe Void Count ask here.
+         Any admin / super admin can answer from their own device. Filled by void_guard.js. -->
+    <?php if ($isAdminUser): ?>
+    <div id="approvalPanel" class="mb-8" style="display:none;"></div>
+    <?php endif; ?>
+
     <div class="flex flex-wrap items-center gap-3 mb-8">
         <button class="filter-btn active" data-filter="all" onclick="setSeverityFilter('all')">All</button>
         <button class="filter-btn" data-filter="critical" onclick="setSeverityFilter('critical')">Critical</button>
@@ -162,7 +185,9 @@ include 'templates/header.php';
                 <label class="config-label">Peak Season Dates (one range per line, e.g. 2026-02-10 to 2026-02-15)
                     <span class="info-tip" tabindex="0">?<span class="info-tip-bubble">Date ranges during which higher sales volume is expected and normal, such as known holidays or seasonal events.</span></span>
                 </label>
-                <textarea id="cfg-peakDates" class="config-input" rows="3" placeholder="2026-02-10 to 2026-02-15&#10;2026-05-04 to 2026-05-11"></textarea>
+                <!-- Date pickers only (no typing), so a wrong format is impossible. -->
+                <div id="peakDatesList" class="peak-list"></div>
+                <button type="button" class="peak-add" onclick="addPeakRow()"><i class="fa-solid fa-plus"></i> Add peak period</button>
             </div>
 
             <div class="config-section-title">Voids &amp; Refunds</div>
@@ -239,6 +264,96 @@ include 'templates/header.php';
         return d.toLocaleString();
     }
 
+    // ---- Repeated Void Review (stage 4): the super admin decides here ----
+    function escapeText(v) {
+        return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function voidReviewControls(a) {
+        if (a.type !== 'void_review') return '';
+        const isSuper = window.currentUserRole === 'super-admin';
+        const btn = (label, decision, color) =>
+            `<button type="button" onclick="decideVoidReview('${a.id}', '${decision}', this)" class="mt-2 ml-1 px-3 py-1.5 rounded-full text-[11px] font-extrabold text-white" style="background:${color}">${label}</button>`;
+        if (a.status === 'pending_review') {
+            return `<p class="text-[11px] font-bold text-amber-700 mt-2">Waiting for the super admin</p>` +
+                (isSuper ? btn('Pause cancelling (7 days)', 'pause', '#dc2626') + btn('Dismiss', 'dismiss', '#6b7280') : '');
+        }
+        if (a.status === 'paused') {
+            const until = a.pausedUntil && a.pausedUntil.toDate ? a.pausedUntil.toDate().toLocaleString() : '';
+            return `<p class="text-[11px] font-bold text-red-700 mt-2">Cancelling paused until ${escapeText(until)}</p>` +
+                (isSuper ? btn('Lift pause', 'lift', '#16a34a') : '');
+        }
+        return `<p class="text-[11px] font-bold text-gray-500 mt-2">${escapeText(a.status || '')}${a.decidedBy ? ' by ' + escapeText(a.decidedBy) : ''}</p>`;
+    }
+
+    async function decideVoidReview(id, decision, button) {
+        const a = allAnomalies.find(x => x.id === id);
+        if (!a || !window.VoidGuard) return;
+        const sure = {
+            pause: 'Pause order cancelling for ' + (a.cashierEmail || 'this employee') + ' for 7 days?',
+            dismiss: 'Dismiss this review? Only new critical days will open another one.',
+            lift: 'Lift the cancel pause for ' + (a.cashierEmail || 'this employee') + '?'
+        }[decision];
+        if (!confirm(sure)) return;
+        button.disabled = true;
+        try {
+            await window.VoidGuard.decide(a, decision);
+        } catch (e) {
+            alert('Could not save the decision: ' + e.message);
+            button.disabled = false;
+        }
+    }
+
+    // ---- Cancellation approvals (Stage 3): Approve / Deny from any device ----
+    function renderApprovals(rows) {
+        const panel = document.getElementById('approvalPanel');
+        if (!panel) return;
+        if (!rows.length) { panel.style.display = 'none'; panel.innerHTML = ''; return; }
+        panel.style.display = 'block';
+        panel.innerHTML =
+            `<div class="p-5 rounded-3xl" style="background:#fffbeb;border:2px solid #f59e0b;">
+                <h4 class="brand-font text-xl font-black mb-1" style="color:#92400e;">Cancellation approvals needed (${rows.length})</h4>
+                <p class="text-xs font-bold mb-3" style="color:#92400e;">These employees reached the Severe Void Count. The order stays open until you decide.</p>` +
+            rows.map(r => `
+                <div class="flex flex-wrap items-center justify-between gap-3 p-3 mb-2 rounded-2xl" style="background:#ffffff;color:#1e293b;border:1px solid #fde68a;">
+                    <div class="text-sm">
+                        <b>${escapeText(r.requestedByName || r.requestedByEmail)}</b> wants to cancel
+                        order <b>#${escapeText(String(r.orderId || r.id).slice(-6).toUpperCase())}</b>
+                        ${r.customerName ? 'for ' + escapeText(r.customerName) : ''} (&#8369;${Number(r.amount || 0).toFixed(2)})<br>
+                        <span class="text-xs" style="color:#6b7280;">Reason: ${escapeText(r.reason || '-')} &middot; ${escapeText(timeAgo(r.requestedAt))} &middot; ${escapeText(r.platform || '')}</span>
+                    </div>
+                    <div>
+                        <button type="button" onclick="decideApproval('${escapeText(r.id)}', 'approved', this)" class="px-4 py-2 rounded-full text-[12px] font-extrabold text-white" style="background:#16a34a">Approve</button>
+                        <button type="button" onclick="decideApproval('${escapeText(r.id)}', 'denied', this)" class="px-4 py-2 rounded-full text-[12px] font-extrabold text-white" style="background:#dc2626">Deny</button>
+                    </div>
+                </div>`).join('') +
+            `</div>`;
+    }
+
+    async function decideApproval(orderId, decision, button) {
+        if (!window.VoidGuard) return;
+        button.disabled = true;
+        try {
+            await window.VoidGuard.decideApproval(orderId, decision);
+        } catch (e) {
+            alert('Could not save the decision: ' + e.message);
+            button.disabled = false;
+        }
+    }
+
+    // ---- Friendly names (the log stores an email and a branch id; admins want names) ----
+    let staffNamesByEmail = {};   // 'someone@mail.com' -> 'Joseph Alvarado'
+    let branchNamesById = {};     // 'kkgEvH3t...' -> 'Marilao'
+
+    function staffDisplayName(email) {
+        const key = String(email || '').toLowerCase();
+        return staffNamesByEmail[key] || email;   // falls back to the email if no name is saved yet
+    }
+    function branchDisplayName(id) {
+        if (!id) return 'n/a';
+        return branchNamesById[id] || id;          // falls back to the id if the branch is not found
+    }
+
     function renderAnomalies() {
         const grid = document.getElementById('anomaliesGrid');
         const filtered = severityFilter === 'all' ?
@@ -252,6 +367,7 @@ include 'templates/header.php';
         const typeLabels = {
             value_spike: 'Statistical Threshold Spike',
             void_spike: 'Void/Cancellation Spike',
+            void_review: 'Repeated Void Review',
             excessive_discount: 'Excessive Discount',
             off_hours: 'Off-Hours Activity'
         };
@@ -266,8 +382,8 @@ include 'templates/header.php';
                         </div>
                         <p class="text-sm font-semibold text-gray-700 mb-1">${a.detail || ''}</p>
                         <p class="text-xs text-gray-400">
-                            ${a.cashierEmail ? 'Staff: ' + a.cashierEmail + ' &bull; ' : ''}
-                            Branch: ${a.branchId || 'n/a'}
+                            ${a.cashierEmail ? 'Staff: ' + escapeText(staffDisplayName(a.cashierEmail)) + ' &bull; ' : ''}
+                            Branch: ${escapeText(branchDisplayName(a.branchId))}
                             ${a.invoiceId ? ' &bull; Invoice: ' + a.invoiceId : ''}
                         </p>
                     </div>
@@ -275,33 +391,103 @@ include 'templates/header.php';
                         <p class="text-xs text-gray-400 font-mono">${timeAgo(a.timestamp)}</p>
                         ${a.justificationNote ? `<p class="text-[11px] text-amber-700 mt-1 max-w-xs">Note: ${a.justificationNote}</p>` : ''}
                         ${a.overriddenBy ? `<p class="text-[11px] text-red-700 mt-1">Overridden by: ${a.overriddenBy}</p>` : ''}
+                        ${voidReviewControls(a)}
                     </div>
                 </div>
             </div>
         `).join('');
     }
 
-    // Turns the textarea's "2026-02-10 to 2026-02-15" lines into the
-    // {start, end} array shape checkValueSpike() expects.
-    function parsePeakDatesText(text) {
-        return (text || '')
-            .split('\n')
-            .map(line => line.trim())
-            .filter(Boolean)
-            .map(line => {
-                const parts = line.split(/\s+to\s+/i).map(p => p.trim());
-                return { start: parts[0] || '', end: parts[1] || parts[0] || '' };
-            })
-            .filter(r => r.start && r.end);
+    // ---- Peak season dates: date pickers (no typing) ----
+    // Each row is a start date + an end date. The stored shape is still the
+    // {start: 'YYYY-MM-DD', end: 'YYYY-MM-DD'} array checkValueSpike() expects.
+    function addPeakRow(start, end) {
+        const list = document.getElementById('peakDatesList');
+        if (!list) return;
+        const empty = list.querySelector('.peak-empty');
+        if (empty) empty.remove();
+        const row = document.createElement('div');
+        row.className = 'peak-row';
+        row.innerHTML =
+            `<label class="peak-field"><span>From</span><input type="date" class="config-input peak-start" value="${start || ''}"></label>
+             <label class="peak-field"><span>To</span><input type="date" class="config-input peak-end" value="${end || ''}" min="${start || ''}"></label>
+             <button type="button" class="peak-remove" title="Remove this period" aria-label="Remove this period"><i class="fa-solid fa-trash-can"></i></button>`;
+        const startEl = row.querySelector('.peak-start');
+        const endEl = row.querySelector('.peak-end');
+        // The end date can never be earlier than the start date.
+        startEl.addEventListener('change', () => {
+            endEl.min = startEl.value;
+            if (endEl.value && startEl.value && endEl.value < startEl.value) endEl.value = startEl.value;
+        });
+        row.querySelector('.peak-remove').addEventListener('click', () => {
+            row.remove();
+            if (!list.querySelector('.peak-row')) list.innerHTML = '<div class="peak-empty">No peak periods set.</div>';
+        });
+        list.appendChild(row);
     }
 
-    // The reverse of the above — turns the stored array back into
-    // editable textarea lines.
-    function peakDatesToText(ranges) {
-        return (ranges || []).map(r => `${r.start} to ${r.end}`).join('\n');
+    // Draws the saved ranges as rows.
+    function renderPeakRows(ranges) {
+        const list = document.getElementById('peakDatesList');
+        if (!list) return;
+        list.innerHTML = '';
+        const rows = (ranges || []).filter(r => r && r.start);
+        if (!rows.length) { list.innerHTML = '<div class="peak-empty">No peak periods set.</div>'; return; }
+        rows.forEach(r => addPeakRow(r.start, r.end || r.start));
+    }
+
+    // Reads the rows back into [{start, end}]. Returns null (and tells the admin) if a row is incomplete.
+    function collectPeakRanges() {
+        const ranges = [];
+        for (const row of document.querySelectorAll('#peakDatesList .peak-row')) {
+            const start = row.querySelector('.peak-start').value;
+            const end = row.querySelector('.peak-end').value;
+            if (!start && !end) continue;               // a blank row is ignored
+            if (!start || !end) { alert('Please pick BOTH a "From" and a "To" date for every peak period (or remove the row).'); return null; }
+            if (end < start) { alert('A peak period cannot end before it starts.'); return null; }
+            ranges.push({ start, end });
+        }
+        return ranges;
     }
 
     document.addEventListener('DOMContentLoaded', () => {
+        // Opens any Repeated Void Review that is due (reads the mandatory void records).
+        if (window.VoidGuard && (window.currentUserRole === 'admin' || window.currentUserRole === 'super-admin')) {
+            let approvalsStarted = false;
+            firebase.auth().onAuthStateChanged(u => {
+                if (!u) return;
+                window.VoidGuard.sweep().catch(e => console.warn('Void sweep failed', e));
+                if (!approvalsStarted) { approvalsStarted = true; window.VoidGuard.listenPendingApprovals(renderApprovals); }
+            });
+        }
+
+        // Staff names come from the users collection (First + Last name set on the account).
+        db.collection('users').where('role', 'in', ['admin', 'super-admin', 'staff', 'employee', 'delivery']).get().then(snap => {
+            snap.forEach(doc => {
+                const u = doc.data();
+                const full = [u.firstName, u.lastName].map(x => String(x || '').trim()).filter(Boolean).join(' ') || u.username || '';
+                if (u.email && full) staffNamesByEmail[String(u.email).toLowerCase()] = full;
+            });
+            renderAnomalies();
+        }).catch(e => console.warn('Could not load staff names', e));
+
+        // Older employee accounts keep the name the super admin typed only in the employees collection.
+        db.collection('employees').get().then(snap => {
+            snap.forEach(doc => {
+                const e = doc.data();
+                const full = [e.firstName, e.lastName].map(x => String(x || '').trim()).filter(Boolean).join(' ');
+                if (e.email && full && !staffNamesByEmail[String(e.email).toLowerCase()]) staffNamesByEmail[String(e.email).toLowerCase()] = full;
+            });
+            renderAnomalies();
+        }).catch(e => console.warn('Could not load employee names', e));
+
+        // Branch names come from the branches collection.
+        db.collection('branches').onSnapshot(snap => {
+            branchNamesById = {};
+            snap.forEach(doc => { branchNamesById[doc.id] = (doc.data().name || doc.id); });
+            renderAnomalies();
+        });
+
         db.collection('salesAnomalies').orderBy('timestamp', 'desc').limit(300).onSnapshot(snap => {
             allAnomalies = [];
             let critical = 0, medium = 0, low = 0;
@@ -336,16 +522,35 @@ include 'templates/header.php';
                 const el = document.getElementById('cfg-' + key);
                 if (el) el.value = cfg[key];
             });
-            const peakDatesEl = document.getElementById('cfg-peakDates');
-            if (peakDatesEl) peakDatesEl.value = peakDatesToText(cfg.peakDates);
+            renderPeakRows(cfg.peakDates);
         }
 
-        loadConfigIntoForm();
+        // Publishes ONLY the open/close time to settings/store_hours. The anomaly
+        // config is admin-only data, but the customer checkout (web + app) needs
+        // the shop hours to show the right delivery times, so they get their own
+        // small public copy.
+        function publishStoreHours(open, close) {
+            if (!/^\d{2}:\d{2}$/.test(open || '') || !/^\d{2}:\d{2}$/.test(close || '')) return Promise.resolve();
+            return db.collection('settings').doc('store_hours')
+                .set({ storeOpenTime: open, storeCloseTime: close }, { merge: true })
+                .catch(err => console.warn('Could not publish store hours:', err));
+        }
+
+        // On page load: fill the form, then make sure the public copy exists
+        // (so an admin who already set hours does not have to re-save).
+        loadConfigIntoForm().then(async () => {
+            if (AnomalyEngine) {
+                const cfg = await AnomalyEngine.getConfig();
+                publishStoreHours(cfg.storeOpenTime, cfg.storeCloseTime);
+            }
+        });
 
         document.getElementById('anomalyConfigForm').onsubmit = async (e) => {
             e.preventDefault();
             const btn = document.getElementById('saveConfigBtn');
             const statusBadge = document.getElementById('saveStatus');
+            const peakRanges = collectPeakRanges();
+            if (peakRanges === null) return;   // an incomplete peak period: nothing is saved
             btn.disabled = true;
             btn.innerText = 'Saving...';
             statusBadge.style.opacity = 0;
@@ -357,7 +562,7 @@ include 'templates/header.php';
                     fallbackHighValueThreshold: parseFloat(document.getElementById('cfg-fallbackHighValueThreshold').value),
                     peakAvgMultiplier: parseFloat(document.getElementById('cfg-peakAvgMultiplier').value),
                     peakCriticalMultiplier: parseFloat(document.getElementById('cfg-peakCriticalMultiplier').value),
-                    peakDates: parsePeakDatesText(document.getElementById('cfg-peakDates').value),
+                    peakDates: peakRanges,
                     voidWindowHours: parseFloat(document.getElementById('cfg-voidWindowHours').value),
                     voidCountMedium: parseInt(document.getElementById('cfg-voidCountMedium').value),
                     voidCountCritical: parseInt(document.getElementById('cfg-voidCountCritical').value),
@@ -368,6 +573,7 @@ include 'templates/header.php';
                 };
 
                 await db.collection('settings').doc('anomaly_config').set(newConfig, { merge: true });
+                await publishStoreHours(newConfig.storeOpenTime, newConfig.storeCloseTime);
 
                 if (AnomalyEngine) AnomalyEngine.invalidateConfigCache();
 

@@ -16,7 +16,27 @@ session_start();
 require_once __DIR__ . '/../includes/firestore_rest.php';
 require_once __DIR__ . '/../includes/payment_helper.php';
 
-// Security Check
+// --- Verify-with-PayMongo step (runs for ANYONE who arrives here) ---
+// The mobile app opens this address from its in-app payment browser, which has no
+// login session, so it would be sent to the login page before the payment was ever
+// checked, and the order would stay unpaid (To Pay) if the webhook did not arrive.
+// This is safe without a login: nothing here trusts the URL. We only ask PayMongo
+// whether the checkout session we created for this order is really paid, and the
+// order is marked Paid only if PayMongo says so (same function the webhook uses).
+$verifyOrderId = (string) ($_GET['order_id'] ?? '');
+if (preg_match('/^[A-Za-z0-9_-]{1,128}$/', $verifyOrderId)) {
+    try {
+        $verifyOrder = bloom_firestore_get_document_rest('orders', $verifyOrderId);
+        if ($verifyOrder !== null && ($verifyOrder['paymentStatus'] ?? '') !== 'Paid' && !empty($verifyOrder['paymongoCheckoutId'])) {
+            $verifySession = PaymentHelper::retrieveCheckoutSession($verifyOrder['paymongoCheckoutId']);
+            PaymentHelper::finalizeOrderFromSession($verifyOrderId, $verifySession);
+        }
+    } catch (\Throwable $e) {
+        error_log('success.php early verify failed: ' . $e->getMessage());
+    }
+}
+
+// Security Check (only decides who may SEE the result page below)
 $user_id = $_SESSION['user_id'] ?? $_SESSION['admin_id'] ?? null;
 if (!$user_id) {
     header("Location: ../index.php");

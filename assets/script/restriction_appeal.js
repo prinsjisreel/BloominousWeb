@@ -9,7 +9,22 @@
  * Log. The server also refuses restricted orders by itself (submit_order.php),
  * so this script only EXPLAINS and offers the appeal; it is not the lock.
  *
- * HOW TO USE IT on templates/checkout.php (three small steps):
+ * EASIEST SETUP (auto mode): add ONE line near the bottom of
+ * templates/checkout.php, after the Firebase scripts:
+ *
+ *      <script src="../assets/script/restriction_appeal.js"></script>
+ *
+ * On a page whose address contains "checkout" the script then does the rest
+ * by itself: it finds the place-order button and payment options and greys
+ * them out while the account is restricted, draws the notice with the
+ * "Appeal this restriction" link at the top of the page, and listens to the
+ * reply of submit_order.php / create_payment_session.php, so a RESTRICTED
+ * answer shows the notice at once. To use it on another page, put
+ * <script>window.BLOOM_APPEAL_AUTO = true;</script> before this script. To
+ * pick the elements yourself, set window.BLOOM_APPEAL_CONFIG = { mount:
+ * '#box', lockSelectors: ['#myButton'] } before this script.
+ *
+ * MANUAL SETUP (still works, three small steps) on templates/checkout.php:
  *
  *   1. An empty box where the notice should appear, near the top:
  *        <div id="restrictionNotice"></div>
@@ -323,7 +338,7 @@
         } catch (err) {
             // Could not load (offline, signed out...): leave the page as it
             // is. The server still refuses restricted orders.
-            if (window.console) console.warn('BloomAppeal: could not load status:', err.message);
+            if (window.console) console.error('BloomAppeal: could not load status:', err.code || '', err.message);
             return null;
         }
         render();
@@ -355,7 +370,142 @@
             return refresh();
         },
 
+        /**
+         * INSTANT draw. The page already knows from its own live Firestore
+         * listener whether the account is restricted, so it calls this first:
+         * the card shows at once (no waiting for the server round trip), and
+         * refresh() then fills in the real details (appeal sent, cooldown...).
+         *   restricted  true / false
+         *   untilDate   optional JS Date for when the restriction ends
+         */
+        hint: function (restricted, untilDate) {
+            if (!state.mount) return;
+            if (!restricted) {
+                state.status = null;
+                render();
+                return;
+            }
+            if (!state.status || !state.status.restricted) {
+                state.status = {
+                    restricted: true,
+                    restrictedUntil: untilDate ? untilDate.toISOString() : null,
+                    canAppeal: true,
+                    blockedBy: null,
+                    appeal: null,
+                    messageMinChars: 20,
+                    messageMaxChars: 1000
+                };
+                render();
+            }
+        },
+
         refresh: refresh,
         getStatus: getStatus
     };
+
+    /* =====================================================================
+     * 7. AUTO MODE (so checkout.php needs only the one <script> line)
+     * =================================================================== */
+
+    // Words on a button that mean "place / pay for the order".
+    var ORDER_BUTTON_WORDS = /place\s*order|pay\s*now|confirm\s*order|complete\s*order|checkout/i;
+
+    // Elements to grey out. These ids/names are the usual ones; the button
+    // text search below catches the rest. window.BLOOM_APPEAL_CONFIG
+    // .lockSelectors replaces this list when a page needs its own.
+    var DEFAULT_LOCK_SELECTORS = [
+        '#placeOrderBtn', '#placeOrder', '#place-order', '#payBtn', '#payNowBtn',
+        '[data-place-order]',
+        'input[name="paymentMethod"]', 'input[name="payment_method"]', 'input[name="payment"]'
+    ];
+
+    function wantsAutoMode() {
+        if (window.BLOOM_APPEAL_AUTO === true) return true;
+        if (window.BLOOM_APPEAL_AUTO === false) return false;
+        return /checkout/i.test(window.location.pathname || '');
+    }
+
+    // Buttons whose visible text says "place order" etc. get a data tag so
+    // the normal selector list can lock them too.
+    function tagOrderButtons() {
+        document.querySelectorAll('button, input[type="submit"], a.btn, a[role="button"]').forEach(function (node) {
+            var label = (node.textContent || node.value || '').trim();
+            if (label && label.length < 40 && ORDER_BUTTON_WORDS.test(label)) {
+                node.setAttribute('data-place-order', '1');
+            }
+        });
+    }
+
+    // Finds (or creates) the box where the notice is drawn: at the top of
+    // the page content, above the form.
+    function findOrCreateMount(configMount) {
+        if (configMount) {
+            var chosen = typeof configMount === 'string' ? document.querySelector(configMount) : configMount;
+            if (chosen) return chosen;
+        }
+        var existing = document.getElementById('restrictionNotice');
+        if (existing) return existing;
+
+        var box = el('div', { id: 'restrictionNotice' });
+        var host = document.querySelector('main') ||
+            document.querySelector('form') ||
+            document.querySelector('.container') ||
+            document.body;
+        host.insertBefore(box, host.firstChild);
+        return box;
+    }
+
+    var autoStarted = false;
+
+    function startAuto() {
+        if (autoStarted) return refresh();
+        autoStarted = true;
+        injectStyles();
+        var config = window.BLOOM_APPEAL_CONFIG || {};
+        tagOrderButtons();
+        // If the page already called BloomAppeal.init() itself, leave it.
+        if (!state.mount) {
+            state.mount = findOrCreateMount(config.mount);
+            state.lockSelectors = Array.isArray(config.lockSelectors) ? config.lockSelectors : DEFAULT_LOCK_SELECTORS;
+        }
+        return refresh();
+    }
+
+    // Listen to the replies of the order and payment endpoints. A
+    // "RESTRICTED" answer (HTTP 403) draws the notice straight away, even if
+    // the account was restricted a moment ago. The original reply is passed
+    // on untouched: this only READS a copy.
+    (function hookFetch() {
+        var nativeFetch = window.fetch;
+        if (typeof nativeFetch !== 'function' || window.__bloomAppealFetchHooked) return;
+        window.__bloomAppealFetchHooked = true;
+
+        window.fetch = function (input) {
+            var promise = nativeFetch.apply(this, arguments);
+            try {
+                var url = typeof input === 'string' ? input : ((input && input.url) || '');
+                if (/submit_order\.php|create_payment_session\.php/i.test(url)) {
+                    promise.then(function (response) {
+                        if (!response || response.status !== 403) return;
+                        response.clone().json().then(function (data) {
+                            if (data && data.code === 'RESTRICTED') {
+                                if (!state.mount) startAuto();
+                                window.BloomAppeal.showRestriction(data.message);
+                            }
+                        }).catch(function () { /* not JSON: ignore */ });
+                    }).catch(function () { /* network error: the page handles it */ });
+                }
+            } catch (e) { /* never break the page's own request */ }
+            return promise;
+        };
+    })();
+
+    if (wantsAutoMode()) {
+        // Wait for the page to finish loading, so the button and the form exist.
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', function () { setTimeout(startAuto, 0); });
+        } else {
+            setTimeout(startAuto, 0);
+        }
+    }
 })();

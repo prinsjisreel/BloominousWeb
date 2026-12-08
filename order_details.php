@@ -1,758 +1,1647 @@
-<?php
-/**
- * BLOOMINOUS - Order Details (Firebase Spoke)
- */
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
+import 'package:flutter/material.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:intl/intl.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'dart:math';
+
+import 'inventory_data.dart';
+import 'app_sidebar.dart';
+import 'invoice_portal_page.dart';
+import 'override_code_service.dart';
+import 'admin_audit_service.dart';
+import 'proof_of_order_viewer.dart';
+
+class OrdersPage extends StatefulWidget {
+  final String role;
+  const OrdersPage({super.key, this.role = 'employee'});
+
+  @override
+  State<OrdersPage> createState() => _OrdersPageState();
 }
 
-// Security check
-if (!isset($_SESSION['user_id']) && !isset($_SESSION['admin_id'])) {
-    header("Location: index.php");
-    exit();
-}
+class _OrdersPageState extends State<OrdersPage> {
+  int _selectedTab = 0;
+  final TextEditingController _filterController = TextEditingController();
+  String _searchFilter = '';
 
-// Get order details
-$order_id = $_GET['id'] ?? null;
-if (!$order_id) {
-    header("Location: order_management.php");
-    exit();
-}
+  String? _selectedBranchId;
+  String? _branchName = 'Loading...';
 
-include 'templates/header.php';
-?>
+  final OverrideCodeService _overrideCodeService = OverrideCodeService();
 
-<style>
-    .details-content { padding: 1.5rem; max-width: 1400px; margin: 0 auto; }
-    .details-grid { display: grid; grid-template-columns: 1fr 400px; gap: 2.5rem; }
-    
-    .card { background: #fff; border-radius: 35px; padding: 2.5rem; box-shadow: 0 10px 30px rgba(0,0,0,0.02); margin-bottom: 2.5rem; border: 1px solid #f0f0f0; }
-    .card-title { font-size: 0.7rem; font-weight: 800; color: #ccc; margin-bottom: 2rem; text-transform: uppercase; letter-spacing: 2px; display: flex; align-items: center; gap: 12px; }
-    .card-title i { color: var(--primary); font-size: 1rem; }
-    
-    .item-row { display: flex; align-items: center; gap: 25px; padding: 20px 0; border-bottom: 1px solid #f8f9fa; }
-    .item-row:last-child { border-bottom: none; }
-    .item-img { width: 85px; height: 85px; border-radius: 25px; object-fit: cover; box-shadow: 0 8px 20px rgba(0,0,0,0.04); border: 1px solid #f0f0f0; }
-    
-    .status-select { width: 100%; padding: 18px 22px; border-radius: 20px; border: 1px solid #f0f0f0; background: #fafafa; outline: none; margin-bottom: 1.5rem; font-weight: 700; color: var(--text-main); transition: 0.4s; font-size: 0.95rem; }
-    .status-select:focus { border-color: var(--primary); background: #fff; box-shadow: 0 10px 25px rgba(233, 30, 99, 0.05); }
-    
-    .btn-update { background: var(--primary); color: #fff; border: none; padding: 18px; border-radius: 20px; width: 100%; font-weight: 900; cursor: pointer; transition: 0.4s; box-shadow: 0 15px 35px rgba(233, 30, 99, 0.2); text-transform: uppercase; letter-spacing: 2px; font-size: 0.85rem; }
-    .btn-update:hover { background: #d81b60; transform: translateY(-3px); box-shadow: 0 20px 45px rgba(233, 30, 99, 0.3); }
-    
-    .badge { padding: 8px 18px; border-radius: 50px; font-size: 0.65rem; font-weight: 800; text-transform: uppercase; letter-spacing: 1.5px; }
-    .badge-pending { background: #fff9e6; color: #f39c12; }
-    .badge-paid { background: rgba(46, 204, 113, 0.1); color: #2ecc71; }
-    .badge-shipped { background: rgba(123, 121, 242, 0.1); color: var(--secondary); }
-    .badge-delivered { background: #e6fff6; color: #2ecc71; }
-    .badge-cancelled { background: #fff5f8; color: var(--primary); }
+  // Daily walk-in cancellation threshold before an override code is
+  // required — scoped PER BRANCH, so it's a shared pool across every
+  // employee working there that day, not an individual quota. Catches
+  // patterns spread across colluding staff, matching how a real manager
+  // oversees a whole shift's void activity, not one cashier in
+  // isolation.
+  static const int _dailyCancelLimit = 3;
 
-    .info-label { color: #ccc; font-size: 0.65rem; font-weight: 800; text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 8px; }
-    .info-value { color: var(--text-main); font-weight: 700; font-size: 1rem; line-height: 1.6; }
+  @override
+  void initState() {
+    super.initState();
+    _initializeBranch();
+  }
 
-    .back-link { display: inline-flex; align-items: center; gap: 10px; color: var(--primary); text-decoration: none; font-weight: 800; margin-bottom: 2.5rem; transition: 0.3s; text-transform: uppercase; font-size: 0.7rem; letter-spacing: 2px; }
-    .back-link:hover { transform: translateX(-5px); filter: brightness(1.2); }
+  Future<void> _initializeBranch() async {
+    final user = FirebaseAuth.instance.currentUser;
+    final bool isSuperAdmin = widget.role == 'super-admin';
 
-    @media (max-width: 992px) {
-        .details-grid { grid-template-columns: 1fr; }
-    }
-
-    /* Void modal (no refund path — this business does not return money on a voided order) */
-    #vrOverlay { display: none; position: fixed; inset: 0; background: rgba(20,20,20,0.55); z-index: 500; align-items: center; justify-content: center; padding: 20px; }
-    #vrOverlay.open { display: flex; }
-    #vrModal { background: #fff; border-radius: 30px; padding: 2.5rem; max-width: 560px; width: 100%; max-height: 90vh; overflow-y: auto; box-shadow: 0 30px 60px rgba(0,0,0,0.2); }
-    #vrModal h3 { font-family: 'Cormorant Garamond', serif; font-weight: 900; font-size: 1.8rem; margin: 0 0 1.5rem; }
-    .vr-toggle-row { display: flex; gap: 10px; margin-bottom: 1.25rem; }
-    .vr-toggle { flex: 1; text-align: center; padding: 14px; border-radius: 16px; border: 1px solid #f0f0f0; background: #fafafa; font-weight: 800; font-size: 0.8rem; cursor: pointer; transition: 0.2s; color: var(--text-light); }
-    .vr-toggle.active { border-color: var(--primary); background: rgba(233,30,99,0.06); color: var(--primary); }
-    .vr-field { margin-bottom: 1.1rem; }
-    .vr-field label { display: block; font-size: 0.65rem; font-weight: 800; color: #ccc; text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 8px; }
-    .vr-field select, .vr-field input, .vr-field textarea { width: 100%; padding: 14px 16px; border-radius: 14px; border: 1px solid #f0f0f0; background: #fafafa; font-weight: 600; font-size: 0.88rem; outline: none; }
-    .vr-field select:focus, .vr-field input:focus { border-color: var(--primary); background: #fff; }
-    .vr-item-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid #f8f9fa; font-size: 0.85rem; font-weight: 600; }
-    .vr-item-row input[type="checkbox"] { width: auto; }
-    .vr-item-row input[type="number"] { width: 70px; padding: 8px; text-align: center; }
-    #vrPinSection { background: #fff9e6; border-radius: 16px; padding: 1.1rem 1.25rem; margin-bottom: 1.1rem; display: none; }
-    #vrPinSection.show { display: block; }
-    .vr-anomaly-banner { border-radius: 14px; padding: 12px 16px; margin-bottom: 1.1rem; font-size: 0.78rem; font-weight: 700; display: none; }
-    .vr-anomaly-medium { background: #fffbeb; color: #78350f; border: 1px solid #fef3c7; }
-    .vr-anomaly-critical { background: #fef2f2; color: #7f1d1d; border: 1px solid #fee2e2; }
-    #vrError { color: var(--primary); font-size: 0.8rem; font-weight: 700; margin-bottom: 1rem; display: none; }
-    .vr-actions { display: flex; gap: 12px; margin-top: 1.5rem; }
-    .vr-actions button { flex: 1; }
-    .btn-cancel-vr { background: #f5f5f5; color: var(--text-light); border: none; padding: 16px; border-radius: 18px; font-weight: 800; cursor: pointer; }
-
-    /* Proof of Delivery capture modal (online order Confirm step) */
-    #podCaptureOverlay { display: none; position: fixed; inset: 0; background: rgba(20,20,20,0.55); z-index: 500; align-items: center; justify-content: center; padding: 20px; }
-    #podCaptureOverlay.open { display: flex; }
-    #podCaptureModal { background: #fff; border-radius: 30px; padding: 2.5rem; max-width: 480px; width: 100%; max-height: 90vh; overflow-y: auto; box-shadow: 0 30px 60px rgba(0,0,0,0.2); }
-    #podCaptureModal h3 { font-family: 'Cormorant Garamond', serif; font-weight: 900; font-size: 1.6rem; margin: 0 0 0.5rem; }
-    #podCaptureModal p.pod-sub { color: var(--text-light); font-size: 0.8rem; font-weight: 600; margin-bottom: 1.5rem; }
-    .pod-field { margin-bottom: 1.1rem; }
-    .pod-field label { display: block; font-size: 0.65rem; font-weight: 800; color: #ccc; text-transform: uppercase; letter-spacing: 1.5px; margin-bottom: 8px; }
-    .pod-field input[type="text"] { width: 100%; padding: 14px 16px; border-radius: 14px; border: 1px solid #f0f0f0; background: #fafafa; font-weight: 600; font-size: 0.88rem; outline: none; }
-    .pod-field input[type="text"]:focus { border-color: var(--primary); background: #fff; }
-    #podPreviewWrap { display: none; margin-top: 12px; text-align: center; }
-    #podPreviewImg { max-width: 100%; max-height: 220px; border-radius: 14px; border: 1px solid #f0f0f0; }
-    .pod-drop { border: 2px dashed #f0f0f0; border-radius: 18px; padding: 2rem; text-align: center; cursor: pointer; color: var(--text-light); font-weight: 700; font-size: 0.85rem; background: #fafafa; }
-    .pod-drop:hover { border-color: var(--primary); color: var(--primary); }
-    #podCaptureError { color: var(--primary); font-size: 0.8rem; font-weight: 700; margin-bottom: 1rem; display: none; }
-    .pod-actions { display: flex; gap: 12px; margin-top: 1.5rem; }
-    .pod-actions button { flex: 1; padding: 16px; border-radius: 18px; font-weight: 800; border: none; cursor: pointer; }
-    .pod-cancel { background: #f5f5f5; color: var(--text-light); }
-    .pod-confirm { background: var(--primary); color: #fff; }
-
-    /* POS Proof of Order Image Viewer */
-    #imagePreviewOverlay { display: none; position: fixed; inset: 0; background: rgba(20,20,20,0.85); z-index: 9999; align-items: center; justify-content: center; padding: 20px; cursor: pointer; }
-    #imagePreviewOverlay.open { display: flex; }
-    #imagePreviewOverlay img { max-width: 100%; max-height: 90vh; border-radius: 16px; box-shadow: 0 20px 50px rgba(0,0,0,0.5); }
-</style>
-
-<div class="details-content">
-    <a href="order_management.php" class="back-link">
-        <i class="fa-solid fa-chevron-left"></i> Order Registry
-    </a>
-
-    <div class="flex flex-col md:flex-row justify-between items-start md:items-center mb-16 gap-8">
-        <div>
-            <h1 class="brand-font text-5xl font-black text-gray-800">Telemetry Summary</h1>
-            <p class="text-gray-400 font-bold text-xs uppercase tracking-widest mt-2 italic">Real-time fulfillment and transaction forensics</p>
-        </div>
-        <div class="flex items-center gap-4" id="statusBadgeContainer">
-            <a href="invoice.php?id=<?php echo htmlspecialchars($order_id, ENT_QUOTES); ?>" class="btn-primary" style="text-decoration:none;">
-                <i class="fa-solid fa-receipt"></i> View Invoice
-            </a>
-            <?php if (in_array($user_role, ['admin', 'super-admin'], true)): ?>
-            <button type="button" class="btn-update" style="width:auto;padding:10px 20px;background:#fff;color:var(--primary);border:1px solid rgba(233,30,99,0.2);box-shadow:none;" id="openVoidBtn" onclick="openVoidModal()">
-                <i class="fa-solid fa-ban"></i> Void Order
-            </button>
-            <?php endif; ?>
-            <span class="badge badge-pending shadow-lg" id="orderStatusBadge">Loading...</span>
-        </div>
-    </div>
-
-    <div class="details-grid">
-        <div class="left-col">
-            <div class="card">
-                <h3 class="card-title"><i class="fa-solid fa-shopping-bag"></i> manifest list</h3>
-                <div id="orderItemsList">
-                    <p style="text-align: center; padding: 80px;" class="text-gray-300 italic font-medium">
-                        Synchronizing manifest data...
-                    </p>
-                </div>
-                
-                <div class="mt-12 pt-12 border-t border-gray-50 flex justify-between items-center">
-                    <span class="text-[10px] font-black text-gray-400 uppercase tracking-[0.2em]">Aggregate Valuation</span>
-                    <span class="brand-font text-5xl font-black text-gray-800" id="totalPrice">₱0.00</span>
-                </div>
-            </div>
-
-            <div class="card">
-                <h3 class="card-title"><i class="fa-solid fa-location-dot"></i> Logistical Coordinates</h3>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-10">
-                    <div>
-                        <p class="info-label">Entity Name</p>
-                        <p class="info-value font-black" id="customerName">...</p>
-                    </div>
-                    <div>
-                        <p class="info-label">Access Endpoint</p>
-                        <p class="info-value" id="customerEmail">...</p>
-                    </div>
-                    <div class="md:col-span-2">
-                        <p class="info-label">Spatial Destination</p>
-                        <p class="info-value" id="deliveryAddress">...</p>
-                    </div>
-                </div>
-            </div>
-        </div>
-
-        <div class="right-col">
-            <div class="card bg-pink-50/20 border-pink-100">
-                <h3 class="card-title mb-6"><i class="fa-solid fa-toggle-on"></i> Control State</h3>
-                <p class="text-[11px] font-bold text-gray-400 mb-3" id="channelHint">...</p>
-                <form id="updateStatusForm">
-                    <select id="statusSelect" class="status-select">
-                        <!-- options populated by JS -->
-                    </select>
-                    <button type="submit" id="updateBtn" class="btn-update">
-                        Update Status
-                    </button>
-                </form>
-            </div>
-
-            <div class="card">
-                <h3 class="card-title"><i class="fa-solid fa-fingerprint"></i> transaction metadata</h3>
-                <div class="flex flex-col gap-8">
-                    <div>
-                        <p class="info-label">Protocol</p>
-                        <p class="info-value font-black text-indigo-500">PAYMONGO_GATEWAY</p>
-                    </div>
-                    
-                    <div>
-                        <p class="info-label">Injection Timestamp</p>
-                        <p class="info-value" id="transactionDate">...</p>
-                    </div>
-                </div>
-            </div>
-
-            <!-- NEW: POS Proof of Order -->
-            <div id="proofOfOrderCard" class="card hidden">
-                <h3 class="card-title"><i class="fa-solid fa-camera"></i> Proof of Order</h3>
-                <div id="proofOfOrderContainer" class="mt-4">
-                    <!-- Image injected via JS -->
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Full screen image viewer for POS Proof of Order -->
-<div id="imagePreviewOverlay" onclick="if(event.target === this) this.classList.remove('open')">
-    <img id="imagePreviewImg" src="" alt="Proof of Order">
-</div>
-
-<div id="vrOverlay">
-    <div id="vrModal">
-        <h3>Void Order</h3>
-        <p style="margin:-1rem 0 1.5rem; color:var(--text-light); font-size:0.8rem; font-weight:600;">
-            Voiding cancels the sale for the selected items. No money is returned through the
-            system — this business does not process refunds on a cancelled/voided order.
-        </p>
-        <div id="vrError"></div>
-
-        <div class="vr-toggle-row">
-            <div class="vr-toggle active" id="vrScopeFull" onclick="setVrScope('full')">Full Order</div>
-            <div class="vr-toggle" id="vrScopePartial" onclick="setVrScope('partial')">Partial (select items)</div>
-        </div>
-
-        <div id="vrItemsSection" style="display:none; margin-bottom:1.1rem;">
-            <label style="display:block;font-size:0.65rem;font-weight:800;color:#ccc;text-transform:uppercase;letter-spacing:1.5px;margin-bottom:8px;">Items to Return</label>
-            <div id="vrItemsList"></div>
-        </div>
-
-        <div id="vrAnomalyBanner" class="vr-anomaly-banner"></div>
-
-        <div class="vr-field">
-            <label>Reason</label>
-            <select id="vrReason">
-                <option value="Customer Changed Mind">Customer Changed Mind</option>
-                <option value="Wrong Item Scanned">Wrong Item Scanned</option>
-                <option value="Defective Item">Defective Item</option>
-                <option value="System Error">System Error</option>
-                <option value="Other">Other</option>
-            </select>
-        </div>
-
-        <div class="vr-field">
-            <label>Stock Disposition</label>
-            <select id="vrRestockAction">
-                <option value="restock">Restock to Inventory</option>
-                <option value="writeoff">Write-off / Damaged</option>
-            </select>
-        </div>
-
-        <div id="vrPinSection">
-            <div class="vr-field" style="margin-bottom:0.75rem;">
-                <label>Approving Manager Email</label>
-                <input type="email" id="vrApproverEmail" placeholder="manager@bloom.com">
-            </div>
-            <div class="vr-field" style="margin-bottom:0;">
-                <label>Manager PIN (password)</label>
-                <input type="password" id="vrApproverPin" placeholder="••••••••">
-            </div>
-        </div>
-
-        <div class="vr-actions">
-            <button type="button" class="btn-cancel-vr" onclick="closeVoidModal()">Cancel</button>
-            <button type="button" class="btn-update" id="vrSubmitBtn" onclick="submitVoid()">Confirm Void</button>
-        </div>
-    </div>
-</div>
-
-<div id="podCaptureOverlay">
-    <div id="podCaptureModal">
-        <h3>Confirm Delivery</h3>
-        <p class="pod-sub">A photo and recipient name are required before this order can be marked Confirmed.</p>
-        <div id="podCaptureError"></div>
-
-        <div class="pod-field">
-            <label>Delivery Photo</label>
-            <div class="pod-drop" onclick="document.getElementById('podFileInput').click()">
-                <i class="fa-solid fa-camera"></i> Tap to take or choose a photo
-            </div>
-            <input type="file" id="podFileInput" accept="image/*" capture="environment" style="display:none;" onchange="handlePodFileSelect(event)">
-            <div id="podPreviewWrap">
-                <img id="podPreviewImg" src="" alt="Preview">
-            </div>
-        </div>
-
-        <div class="pod-field">
-            <label>Received By (Recipient Name)</label>
-            <input type="text" id="podRecipientInput" placeholder="e.g. Maria Santos">
-        </div>
-
-        <div class="pod-field">
-            <label>Courier / Delivered By</label>
-            <input type="text" id="podCourierInput">
-        </div>
-
-        <div class="pod-actions">
-            <button type="button" class="pod-cancel" onclick="cancelPodCapture()">Cancel</button>
-            <button type="button" class="pod-confirm" id="podConfirmBtn" onclick="confirmPodCapture()">Confirm Delivery</button>
-        </div>
-    </div>
-</div>
-
-<script>
-    const orderId = "<?php echo $order_id; ?>";
-    let vrScope = 'full';
-    let vrOrderData = null;
-
-    const ORDER_STATUS_OPTIONS = {
-        online: ['Pending', 'Processing', 'In Transit', 'Confirmed'],
-        walkin: ['Pending', 'Processing', 'Confirmed', 'Cancelled']
-    };
-    function isOnlineOrder(o) { return (o.type || 'WEB') !== 'POS'; }
-
-    function populateStatusSelect(o) {
-        const online = isOnlineOrder(o);
-        const options = online ? ORDER_STATUS_OPTIONS.online : ORDER_STATUS_OPTIONS.walkin;
-        const select = document.getElementById('statusSelect');
-        const current = (o.status || 'Pending');
-        const currentMatch = options.find(opt => opt.toLowerCase() === current.toLowerCase()) || options[0];
-        select.innerHTML = options.map(opt => `<option value="${opt}" ${opt === currentMatch ? 'selected' : ''}>${opt}</option>`).join('');
-        document.getElementById('channelHint').innerText = online
-            ? 'Online order — Confirmed requires the rider\'s proof of delivery.'
-            : 'Walk-in order — Cancelled is treated as a voided sale.';
-    }
-
-    function showProofImage(url) {
-        document.getElementById('imagePreviewImg').src = url;
-        document.getElementById('imagePreviewOverlay').classList.add('open');
-    }
-
-    document.addEventListener('DOMContentLoaded', () => {
-        db.collection('orders').doc(orderId).onSnapshot(doc => {
-            if (!doc.exists) {
-                alert('Order not found!');
-                window.location.href = 'order_management.php';
-                return;
-            }
-            const o = doc.data();
-            vrOrderData = o;
-            const status = o.status || 'Pending';
-             
-            document.getElementById('orderStatusBadge').innerText = status;
-            const badge = document.getElementById('orderStatusBadge');
-            badge.className = 'badge badge-' + status.toLowerCase();
-            
-            populateStatusSelect(o);
-            document.getElementById('totalPrice').innerText = '₱' + parseFloat(o.total_price || 0).toLocaleString(undefined, {minimumFractionDigits: 2});
-            document.getElementById('customerName').innerText = o.customer_name || 'Guest Customer';
-            document.getElementById('customerEmail').innerText = o.customer_email || 'N/A';
-            document.getElementById('deliveryAddress').innerText = o.address || 'No delivery address provided';
-            
-            const date = o.timestamp ? o.timestamp.toDate().toLocaleString('en-US', { 
-                month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true 
-            }) : 'N/A';
-            document.getElementById('transactionDate').innerText = date;
-
-            // Load POS Proof of Order
-            const proofUrl = o.proofPhotoUrl || o.proofOfOrderPhoto;
-            const proofCard = document.getElementById('proofOfOrderCard');
-            const proofContainer = document.getElementById('proofOfOrderContainer');
-            
-            if (proofUrl) {
-                proofCard.classList.remove('hidden');
-                proofContainer.innerHTML = `
-                    <div style="cursor:pointer; position:relative; border-radius:16px; overflow:hidden;" onclick="showProofImage('${proofUrl.replace(/'/g, "\\'")}')">
-                        <img src="${proofUrl}" style="width:100%; height:180px; object-fit:cover; transition:0.3s;" onmouseover="this.style.transform='scale(1.05)'" onmouseout="this.style.transform='scale(1)'">
-                        <div style="position:absolute; bottom:0; left:0; right:0; background:rgba(0,0,0,0.6); color:white; font-size:10px; font-weight:bold; padding:8px; text-align:center; backdrop-filter: blur(4px);">
-                            <i class="fa-solid fa-magnifying-glass-plus"></i> View Full Image
-                        </div>
-                    </div>
-                    <p class="text-[10px] text-gray-400 mt-2 italic text-center">Captured via POS Scanner</p>
-                `;
-            } else {
-                proofCard.classList.add('hidden');
-            }
-
-            // Load Items
-            let itemsHtml = '';
-            if (o.items && o.items.length > 0) {
-                o.items.forEach(item => {
-                    itemsHtml += `
-                    <div class="item-row">
-                        <img src="${item.image || 'https://picsum.photos/seed/flower/100/100'}" class="item-img" alt="Product">
-                        <div style="flex: 1;">
-                            <h4 style="font-weight: 800; color: #363949; margin: 0; font-size: 1rem;">${item.name}</h4>
-                            <p style="font-size: 0.75rem; color: #b2bec3; font-weight: 600; margin-top: 3px;">
-                                ₱${parseFloat(item.price || 0).toLocaleString(undefined, {minimumFractionDigits: 2})} per unit
-                            </p>
-                        </div>
-                        <div style="text-align: center; padding: 0 20px;">
-                            <span style="color: #7d8da1; font-weight: 700; font-size: 0.85rem;">x${item.qty}</span>
-                        </div>
-                        <div style="text-align: right; min-width: 100px;">
-                            <span style="font-weight: 800; color: #363949;">₱${(parseFloat(item.price || 0) * parseInt(item.qty || 0)).toLocaleString(undefined, {minimumFractionDigits: 2})}</span>
-                        </div>
-                    </div>
-                    `;
-                });
-            } else {
-                itemsHtml = '<div style="text-align: center; padding: 40px; color: #b2bec3; font-weight: 600;">No items found in this order.</div>';
-            }
-            document.getElementById('orderItemsList').innerHTML = itemsHtml;
+    if (isSuperAdmin) {
+      if (mounted) {
+        setState(() {
+          _selectedBranchId = InventoryData.selectedBranchId;
+          _branchName = _selectedBranchId == null ? 'All Branches (Super Admin)' : 'Loading...';
         });
+      }
+    } else {
+      final userData = await InventoryData.getUserData(user?.uid ?? '');
+      final bId = userData?['branchId'];
+      InventoryData.selectedBranchId = bId;
 
-        document.getElementById('updateStatusForm').onsubmit = async (e) => {
-            e.preventDefault();
-            const btn = document.getElementById('updateBtn');
-            btn.disabled = true;
-            btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin mr-2"></i> Updating...';
+      if (bId != null) {
+        final bDetails = await InventoryData.getBranchDetails(bId);
+        if (mounted) {
+          setState(() {
+            _selectedBranchId = bId;
+            _branchName = bDetails?['name'] ?? 'Assigned Branch';
+          });
+        }
+      } else {
+        if (mounted) {
+          setState(() {
+            _branchName = 'No Branch Assigned';
+          });
+        }
+      }
+    }
+  }
 
-            try {
-                if (await window.blockIfLocked(orderId)) {
-                    return;
-                }
+  // Mirrors web's isOnlineOrder(o): (o.type || 'WEB') !== 'POS'.
+  bool _isOnlineOrder(Map<String, dynamic> o) {
+    final type = (o['type'] ?? 'WEB').toString().toUpperCase();
+    return type != 'POS';
+  }
 
-                const newStatus = document.getElementById('statusSelect').value;
-                const online = isOnlineOrder(vrOrderData || {});
+  // Statuses that mean "this order is finished". The web writes 'confirmed',
+  // the app writes 'COMPLETED' — both must count as final on both sides.
+  static const List<String> _finalStatuses = ['COMPLETED', 'CONFIRMED', 'DELIVERED', 'CANCELLED'];
 
-                if (online && newStatus === 'Confirmed') {
-                    openPodCapture(orderId);
-                    btn.disabled = false;
-                    btn.innerHTML = '<i class="fa-solid fa-floppy-disk mr-2"></i> Update Status';
-                    return;
-                }
+  /// Reads the order fresh from Firestore (not the list on screen, which may
+  /// be a second behind) and says whether somebody already finalised it —
+  /// for example another employee, or the web page, a moment ago.
+  Future<bool> _isAlreadyFinal(String orderId) async {
+    try {
+      final snap = await FirebaseFirestore.instance.collection('orders').doc(orderId).get();
+      final data = snap.data();
+      if (data == null) return false;
+      final status = (data['status'] ?? '').toString().toUpperCase();
+      return data['locked'] == true || _finalStatuses.contains(status);
+    } catch (_) {
+      // Can't check (offline?) — let the real write decide.
+      return false;
+    }
+  }
 
-                const updateData = {
-                    status: newStatus,
-                    updated_at: firebase.firestore.FieldValue.serverTimestamp()
-                };
-                if (!online && newStatus === 'Cancelled') {
-                    updateData.paymentStatus = 'Voided';
-                    updateData.locked = true;
-                } else if (!online && newStatus === 'Confirmed') {
-                    updateData.paymentStatus = 'Paid';
-                }
+  void _showAlreadyFinalMessage() {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('This order is already final and can no longer be changed.'),
+        backgroundColor: Colors.orange,
+      ),
+    );
+  }
 
-                await db.collection('orders').doc(orderId).update(updateData);
-                console.log('Order status updated successfully');
-            } catch (err) {
-                alert('Error updating order: ' + err.message);
-            } finally {
-                btn.disabled = false;
-                btn.innerHTML = '<i class="fa-solid fa-floppy-disk mr-2"></i> Update Status';
-            }
-        };
-    });
+  // ---------------------------------------------------------------------
+  // STATUS FLOW — mirrors STATUS_FLOW in order_management.php (web)
+  // ---------------------------------------------------------------------
+  // The position in each list is the step number. A "next" button only ever
+  // moves an order ONE position forward, so a stage can never be skipped.
+  //   Online  : Pending -> Processing -> Prepared -> In Transit -> Confirmed
+  //             (Confirmed is set by the driver's proof of delivery, not here)
+  //   Walk-in : Pending -> Processing -> Prepared -> Confirmed
+  //             (+ a separate Cancel button any time before Confirmed)
+  static const List<String> _onlineFlow = ['PENDING', 'PROCESSING', 'PREPARED', 'IN TRANSIT', 'CONFIRMED'];
+  static const List<String> _walkInFlow = ['PENDING', 'PROCESSING', 'PREPARED', 'CONFIRMED'];
 
-    let podTargetOrderId = null;
-    let podCompressedDataUrl = null;
+  static const Map<String, String> _statusLabels = {
+    'PENDING': 'Pending',
+    'PROCESSING': 'Processing',
+    'PREPARED': 'Prepared',
+    'IN TRANSIT': 'In Transit',
+    'CONFIRMED': 'Confirmed',
+    'CANCELLED': 'Cancelled',
+  };
 
-    function openPodCapture(orderIdToConfirm) {
-        podTargetOrderId = orderIdToConfirm;
-        podCompressedDataUrl = null;
-        document.getElementById('podCaptureError').style.display = 'none';
-        document.getElementById('podFileInput').value = '';
-        document.getElementById('podPreviewWrap').style.display = 'none';
-        document.getElementById('podRecipientInput').value = '';
-        document.getElementById('podCourierInput').value = window.currentUserName || '';
-        document.getElementById('podCaptureOverlay').classList.add('open');
+  // Pill colours — the same palette the website uses.
+  static const Map<String, Color> _statusColors = {
+    'PENDING': Color(0xFFF59E0B),
+    'PROCESSING': Color(0xFF8B89F5),
+    'PREPARED': Color(0xFF00C4C7),
+    'IN TRANSIT': Color(0xFF4DA3FF),
+    'CONFIRMED': Color(0xFF2ECC71),
+    'CANCELLED': Color(0xFF9A9A9A),
+  };
+
+  // What each button SAYS (a verb, so staff know what a tap does) and its icon.
+  static const Map<String, String> _nextActionText = {
+    'PROCESSING': 'Start Processing',
+    'PREPARED': 'Mark Prepared',
+    'IN TRANSIT': 'Send Out',
+    'CONFIRMED': 'Confirm',
+  };
+  static const Map<String, IconData> _nextActionIcon = {
+    'PROCESSING': Icons.settings_outlined,
+    'PREPARED': Icons.inventory_2_outlined,
+    'IN TRANSIT': Icons.local_shipping_outlined,
+    'CONFIRMED': Icons.check_circle_outline,
+  };
+
+  // Orders whose button was just tapped. While an id is in here its buttons
+  // are disabled, so a double-tap can't send the same step twice.
+  final Set<String> _busyOrderIds = {};
+
+  /// Turns whatever is stored (any casing, older names) into one of this
+  /// channel's stages, or 'CANCELLED'. Same job as normalizeStatus() on the web.
+  /// The app has always stored 'COMPLETED' for a finished walk-in sale and the
+  /// web stores 'confirmed'; both land on 'CONFIRMED' here.
+  String _normalizeStatus(dynamic raw, bool online) {
+    final s = (raw ?? 'pending').toString().toUpperCase().trim().replaceAll('_', ' ');
+    if (s == 'CANCELLED') return 'CANCELLED';
+
+    final flow = online ? _onlineFlow : _walkInFlow;
+    if (flow.contains(s)) return s;
+
+    if (s == 'COMPLETED' || s == 'DELIVERED') return 'CONFIRMED';
+    if (online && (s == 'SHIPPED' || s == 'OUT FOR DELIVERY' || s == 'ON DELIVERY')) return 'IN TRANSIT';
+    return 'PENDING'; // includes 'PAID' and any unknown legacy value
+  }
+
+  /// The one stage after [status], or null when there is no button to show.
+  String? _nextStatusFor(String status, bool online) {
+    if (status == 'CANCELLED') return null;
+    final flow = online ? _onlineFlow : _walkInFlow;
+    final index = flow.indexOf(status);
+    if (index == -1 || index == flow.length - 1) return null;
+
+    final next = flow[index + 1];
+    // An online order becomes Confirmed only when the driver uploads the
+    // proof of delivery (Delivery Dashboard), never from this list.
+    if (online && next == 'CONFIRMED') return null;
+    return next;
+  }
+
+  void _showSnack(String message, {Color? color}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: color, duration: const Duration(seconds: 3)),
+    );
+  }
+
+  /// The single write path for EVERY status change on this page (the same
+  /// idea as runGuardedTransition() on the web).
+  ///
+  /// It re-reads the order INSIDE a Firestore transaction and only writes if
+  /// the order is still at [expectedFrom]. If another phone or the website moved
+  /// it first, this refuses instead of jumping ahead or double-applying a step.
+  /// Returns true when the change was saved.
+  Future<bool> _runGuardedTransition({
+    required String orderId,
+    required String expectedFrom,
+    required bool online,
+    required Map<String, dynamic> updateData,
+    required String auditLabel,
+  }) async {
+    final ref = FirebaseFirestore.instance.collection('orders').doc(orderId);
+
+    try {
+      await FirebaseFirestore.instance.runTransaction((tx) async {
+        final snap = await tx.get(ref);
+        final data = snap.data();
+        if (!snap.exists || data == null) {
+          throw _StaleOrderException('This order no longer exists.');
+        }
+        if (data['locked'] == true) {
+          throw _StaleOrderException('This order is already final and can no longer be changed.');
+        }
+        final current = _normalizeStatus(data['status'], online);
+        if (current != expectedFrom) {
+          throw _StaleOrderException(
+              'This order is already "${_statusLabels[current]}". The list has refreshed — please check it again.');
+        }
+        tx.update(ref, updateData);
+      });
+    } on _StaleOrderException catch (e) {
+      _showSnack(e.message, color: Colors.orange);
+      return false;
+    } catch (e) {
+      _showSnack('Failed to update status: $e');
+      return false;
     }
 
-    function cancelPodCapture() {
-        if (vrOrderData) populateStatusSelect(vrOrderData);
-        document.getElementById('podCaptureOverlay').classList.remove('open');
-        podTargetOrderId = null;
-        podCompressedDataUrl = null;
+    // Accountability record — the same 'order_status_change' entry the website
+    // writes, so both show up together in the Admin Activity Log. It must
+    // never undo or block a status change that already succeeded.
+    try {
+      await AdminAuditService.logAction(
+        action: 'order_status_change',
+        targetUid: orderId,
+        targetEmail: null,
+        details: 'Order status changed to "$auditLabel".',
+      );
+    } catch (e) {
+      debugPrint('Audit log write failed (status still updated): $e');
+    }
+    return true;
+  }
+
+  /// Taps on a row's "next step" button. Moves the order exactly ONE stage forward.
+  Future<void> _advanceOrder(String orderId, bool online, String from) async {
+    final next = _nextStatusFor(from, online);
+    if (next == null || _busyOrderIds.contains(orderId)) return;
+
+    // A finished walk-in sale locks the order for good, so it asks first.
+    if (!online && next == 'CONFIRMED') {
+      await _handleConfirmWalkIn(orderId, from);
+      return;
     }
 
-    function podShowError(msg) {
-        const el = document.getElementById('podCaptureError');
-        el.innerText = msg;
-        el.style.display = 'block';
+    setState(() => _busyOrderIds.add(orderId));
+    try {
+      final saved = await _runGuardedTransition(
+        orderId: orderId,
+        expectedFrom: from,
+        online: online,
+        updateData: {
+          'status': next,
+          'updatedAt': FieldValue.serverTimestamp(),
+        },
+        auditLabel: _statusLabels[next] ?? next,
+      );
+      if (saved) {
+        // No manual list update needed: the orders stream fires after the
+        // write and redraws this row with the new pill and the next button.
+        _showSnack('Order moved to "${_statusLabels[next]}"', color: Colors.green);
+      }
+    } finally {
+      if (mounted) setState(() => _busyOrderIds.remove(orderId));
+    }
+  }
+
+  /// Walk-in CONFIRM (the last step). Asks once ("this is final"), re-checks
+  /// that nobody else finalised the order meanwhile, then saves + locks it.
+  Future<void> _handleConfirmWalkIn(String orderId, String from) async {
+    if (await _isAlreadyFinal(orderId)) {
+      _showAlreadyFinalMessage();
+      return;
+    }
+    final confirmed = await _showSimpleConfirm(
+      title: 'Confirm this order?',
+      message: 'Once confirmed, this order is final and cannot be changed again.',
+      keepLabel: 'NOT YET',
+      okLabel: 'CONFIRM ORDER',
+      okColor: Colors.green,
+    );
+    if (!confirmed) return;
+
+    setState(() => _busyOrderIds.add(orderId));
+    try {
+      final saved = await _runGuardedTransition(
+        orderId: orderId,
+        expectedFrom: from,
+        online: false,
+        updateData: {
+          // The app has always written 'COMPLETED' for a finished walk-in sale
+          // (Sales Report counts it); the website reads it as "Confirmed".
+          'status': 'COMPLETED',
+          'locked': true,
+          // A sale completed at the counter is paid (same rule as the website).
+          'paymentStatus': 'Paid',
+          'updatedAt': FieldValue.serverTimestamp(),
+        },
+        auditLabel: 'COMPLETED',
+      );
+      if (saved) _showSnack('Order confirmed', color: Colors.green);
+    } finally {
+      if (mounted) setState(() => _busyOrderIds.remove(orderId));
+    }
+  }
+
+  /// Counts today's WALK-IN cancellations for a specific branch, computed
+  /// entirely client-side from the order list the page already has
+  /// loaded — deliberately avoids a separate Firestore query that would
+  /// need a composite index (branchId + type + status + a date range on
+  /// cancelledAt all at once).
+  int _countTodaysWalkInCancellations(List<Map<String, dynamic>> walkInOrders, String? branchId) {
+    final now = DateTime.now();
+    final startOfToday = DateTime(now.year, now.month, now.day);
+
+    return walkInOrders.where((o) {
+      final status = (o['status'] ?? '').toString().toUpperCase();
+      if (status != 'CANCELLED') return false;
+
+      if (branchId != null && (o['branchId']?.toString() ?? '') != branchId) return false;
+
+      final rawCancelledAt = o['cancelledAt'];
+      DateTime? cancelledAt;
+      if (rawCancelledAt is Timestamp) {
+        cancelledAt = rawCancelledAt.toDate();
+      } else if (rawCancelledAt is String) {
+        cancelledAt = DateTime.tryParse(rawCancelledAt);
+      }
+      if (cancelledAt == null) return false;
+
+      return !cancelledAt.isBefore(startOfToday);
+    }).length;
+  }
+
+  /// Entry point for the walk-in "CANCEL" button. Below the daily limit,
+  /// cancels immediately after a plain confirmation — same as before. At
+  /// or above the limit, requires a valid single-use override code
+  /// first, verified server-side (see verify_override_code.php) so the
+  /// code itself is never exposed to this app directly.
+  Future<void> _handleCancelWalkIn(
+      String orderId,
+      Map<String, dynamic> order,
+      int todaysCancelCount,
+      ) async {
+    final branchId = (order['branchId'] ?? _selectedBranchId ?? '').toString();
+
+    // The stage the order is at RIGHT NOW on this screen. The cancel write
+    // re-checks it inside a transaction, so a stale screen can't cancel an
+    // order somebody else just moved or finalised.
+    final fromStatus = _normalizeStatus(order['status'], false);
+    if (fromStatus == 'CONFIRMED' || fromStatus == 'CANCELLED') {
+      _showAlreadyFinalMessage();
+      return;
     }
 
-    function compressImageFile(file, maxDimension, quality) {
-        return new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = (e) => {
-                const img = new Image();
-                img.onload = () => {
-                    let { width, height } = img;
-                    if (width > height && width > maxDimension) {
-                        height = Math.round(height * (maxDimension / width));
-                        width = maxDimension;
-                    } else if (height > maxDimension) {
-                        width = Math.round(width * (maxDimension / height));
-                        height = maxDimension;
-                    }
-                    const canvas = document.createElement('canvas');
-                    canvas.width = width;
-                    canvas.height = height;
-                    canvas.getContext('2d').drawImage(img, 0, 0, width, height);
-                    resolve(canvas.toDataURL('image/jpeg', quality));
-                };
-                img.onerror = () => reject(new Error('Could not read the selected image.'));
-                img.src = e.target.result;
-            };
-            reader.onerror = () => reject(new Error('Could not read the selected file.'));
-            reader.readAsDataURL(file);
+    // Check FIRST, so a wasted override code is never burned on an order
+    // that somebody else already finalised.
+    if (await _isAlreadyFinal(orderId)) {
+      _showAlreadyFinalMessage();
+      return;
+    }
+
+    // The daily limit is for employees. Admins / super-admins are the ones
+    // who create the override codes, so they just get the normal confirm.
+    final bool isAdminRole = widget.role == 'admin' || widget.role == 'super-admin';
+
+    if (isAdminRole || todaysCancelCount < _dailyCancelLimit) {
+      final confirmed = await _showSimpleConfirm(
+        title: 'Cancel this order?',
+        message: isAdminRole
+            ? 'Once cancelled, this order is final. This cannot be undone.'
+            : 'Once cancelled, this order is final. This cannot be undone.\n\n'
+            'Cancellations used today at this branch: $todaysCancelCount of $_dailyCancelLimit.',
+        keepLabel: 'KEEP ORDER',
+        okLabel: 'CANCEL ORDER',
+        okColor: Colors.red,
+      );
+      if (confirmed) await _finalizeCancellation(orderId, fromStatus);
+      return;
+    }
+
+    // At/above the daily limit — require an override code.
+    final code = await _showOverrideCodeDialog(todaysCancelCount);
+    if (code == null || code.trim().isEmpty) return;
+
+    if (branchId.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No branch context available for this order.')),
+        );
+      }
+      return;
+    }
+
+    final result = await _overrideCodeService.verifyAndBurn(
+      branchId: branchId,
+      code: code.trim(),
+      orderId: orderId,
+    );
+
+    if (!result.success) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(result.message ?? 'Could not verify code. Please try again.')),
+        );
+      }
+      return;
+    }
+
+    if (!result.valid) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(result.message ?? 'Invalid or already-used override code.'),
+            backgroundColor: Colors.redAccent,
+          ),
+        );
+      }
+      return;
+    }
+
+    final cancelled = await _finalizeCancellation(orderId, fromStatus);
+    if (cancelled && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Override accepted. Order cancelled.'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    }
+  }
+
+  /// Cancels a walk-in order through the same guarded transaction as every
+  /// other status change. Returns true when the cancellation was saved.
+  Future<bool> _finalizeCancellation(String orderId, String fromStatus) async {
+    if (_busyOrderIds.contains(orderId)) return false;
+    setState(() => _busyOrderIds.add(orderId));
+    try {
+      return await _runGuardedTransition(
+        orderId: orderId,
+        expectedFrom: fromStatus,
+        online: false,
+        updateData: {
+          'status': 'CANCELLED',
+          'updatedAt': FieldValue.serverTimestamp(),
+          // cancelledAt specifically (separate from updatedAt, which any
+          // future edit would overwrite) is what the daily-limit count
+          // filters on.
+          'cancelledAt': FieldValue.serverTimestamp(),
+          // Same fields the web page writes, so both sides agree the order is
+          // finished and nobody can reopen it.
+          'locked': true,
+          'paymentStatus': 'Voided',
+          'cancelledBy': FirebaseAuth.instance.currentUser?.email ?? 'Staff',
+        },
+        // Every cancellation (under or over the daily limit) still gets the
+        // general order_status_change record, in addition to the override
+        // path's own walkin_cancel_override entry.
+        auditLabel: 'CANCELLED',
+      );
+    } finally {
+      if (mounted) setState(() => _busyOrderIds.remove(orderId));
+    }
+  }
+
+  Future<bool> _showSimpleConfirm({
+    required String title,
+    required String message,
+    String keepLabel = 'KEEP ORDER',
+    String okLabel = 'CANCEL ORDER',
+    Color okColor = Colors.red,
+  }) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(keepLabel)),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(backgroundColor: okColor, foregroundColor: Colors.white),
+            child: Text(okLabel),
+          ),
+        ],
+      ),
+    );
+    return result ?? false;
+  }
+
+  Future<String?> _showOverrideCodeDialog(int todaysCancelCount) async {
+    final controller = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Manager Override Required'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'This branch has reached $todaysCancelCount walk-in cancellations today. '
+                  'A single-use override code from an admin is required to continue.',
+              style: const TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: controller,
+              textCapitalization: TextCapitalization.characters,
+              decoration: const InputDecoration(
+                labelText: 'Override Code',
+                hintText: 'e.g. A1B2C3D4',
+                border: OutlineInputBorder(),
+              ),
+              autofocus: true,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, null), child: const Text('CANCEL')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: const Text('VERIFY & CANCEL'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Admin-only: generate a fresh batch of 8 single-use codes for a
+  /// branch, and see how many are currently unused. Direct Firestore
+  /// access is fine here — firestore.rules already restricts
+  /// override_codes to isAdmin(), and this IS an admin.
+  void _showManageOverrideCodesDialog(String branchId, String branchLabel) {
+    showDialog(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            title: Text('Override Codes — $branchLabel'),
+            content: SizedBox(
+              width: 360,
+              child: StreamBuilder<QuerySnapshot>(
+                stream: FirebaseFirestore.instance
+                    .collection('override_codes')
+                    .where('branchId', isEqualTo: branchId)
+                    .where('used', isEqualTo: false)
+                    .snapshots(),
+                builder: (context, snapshot) {
+                  final unusedDocs = snapshot.data?.docs ?? [];
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${unusedDocs.length} unused code(s) remaining.',
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      const SizedBox(height: 12),
+                      if (unusedDocs.isNotEmpty)
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: unusedDocs.map((d) {
+                            final data = d.data() as Map<String, dynamic>;
+                            return Chip(label: Text(data['code']?.toString() ?? '??????'));
+                          }).toList(),
+                        ),
+                      const SizedBox(height: 16),
+                      ElevatedButton.icon(
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('GENERATE NEW BATCH OF 8'),
+                        onPressed: () => _generateNewCodeBatch(branchId),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Generating a new batch does NOT invalidate existing unused codes — it adds 8 more.',
+                        style: TextStyle(fontSize: 11, color: Colors.grey[600]),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context), child: const Text('CLOSE')),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _generateNewCodeBatch(String branchId) async {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I — avoids visual mixups when read aloud
+    final rng = Random.secure();
+
+    try {
+      final batch = FirebaseFirestore.instance.batch();
+      for (int i = 0; i < 8; i++) {
+        final code = List.generate(8, (_) => chars[rng.nextInt(chars.length)]).join();
+        final ref = FirebaseFirestore.instance.collection('override_codes').doc();
+        batch.set(ref, {
+          'branchId': branchId,
+          'code': code,
+          'used': false,
+          'createdAt': FieldValue.serverTimestamp(),
         });
+      }
+      await batch.commit();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('8 new override codes generated.'), backgroundColor: Colors.green),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to generate codes: $e')));
+      }
     }
+  }
 
-    async function handlePodFileSelect(event) {
-        const file = event.target.files[0];
-        if (!file) return;
-        try {
-            let dataUrl = await compressImageFile(file, 800, 0.6);
-            if (dataUrl.length > 700000) dataUrl = await compressImageFile(file, 500, 0.45);
-            if (dataUrl.length > 700000) {
-                podShowError('This photo is still too large after compression — try a different photo.');
-                return;
-            }
-            podCompressedDataUrl = dataUrl;
-            document.getElementById('podPreviewImg').src = dataUrl;
-            document.getElementById('podPreviewWrap').style.display = 'block';
-            document.getElementById('podCaptureError').style.display = 'none';
-        } catch (err) {
-            podShowError(err.message);
-        }
-    }
+  @override
+  Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+    final bool isSuperAdmin = widget.role == 'super-admin';
+    final effectiveRole = widget.role;
+    final isAdmin = effectiveRole == 'admin' || effectiveRole == 'super-admin';
 
-    async function confirmPodCapture() {
-        const btn = document.getElementById('podConfirmBtn');
-        document.getElementById('podCaptureError').style.display = 'none';
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
 
-        const recipient = document.getElementById('podRecipientInput').value.trim();
-        const courier = document.getElementById('podCourierInput').value.trim();
+    final bgColor = isDark ? const Color(0xFF121212) : const Color(0xFFF8F9FA);
+    final cardColor = isDark ? const Color(0xFF1A1A1A) : Colors.white;
+    final borderColor = isDark ? const Color(0xFF2A2A2A) : Colors.grey.withValues(alpha: 0.2);
+    final textColor = isDark ? Colors.white : const Color(0xFF1E293B);
+    final subTextColor = isDark ? Colors.grey[400]! : Colors.grey[600]!;
 
-        if (!podCompressedDataUrl) { podShowError('A delivery photo is required.'); return; }
-        if (!recipient) { podShowError('Recipient name is required.'); return; }
+    final isDesktop = MediaQuery.of(context).size.width >= 850;
 
-        btn.disabled = true;
-        btn.innerText = 'Saving...';
-        try {
-            await db.collection('orders').doc(podTargetOrderId).update({
-                status: 'Confirmed',
-                paymentStatus: 'Paid',
-                locked: true,
-                podPhotoUrl: podCompressedDataUrl,
-                podRecipient: recipient,
-                courierName: courier || 'Not specified',
-                podTimestamp: firebase.firestore.FieldValue.serverTimestamp(),
-                updated_at: firebase.firestore.FieldValue.serverTimestamp()
-            });
-            document.getElementById('podCaptureOverlay').classList.remove('open');
-            podTargetOrderId = null;
-            podCompressedDataUrl = null;
-        } catch (err) {
-            podShowError('Error saving delivery: ' + err.message);
-        } finally {
-            btn.disabled = false;
-            btn.innerText = 'Confirm Delivery';
-        }
-    }
+    return Scaffold(
+      backgroundColor: bgColor,
+      drawer: isDesktop ? null : Drawer(
+        child: AppSidebar(role: effectiveRole, currentPage: 'orders'),
+      ),
+      body: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (isDesktop) AppSidebar(role: effectiveRole, currentPage: 'orders'),
 
-    function setVrScope(s) {
-        vrScope = s;
-        document.getElementById('vrScopeFull').classList.toggle('active', s === 'full');
-        document.getElementById('vrScopePartial').classList.toggle('active', s === 'partial');
-        document.getElementById('vrItemsSection').style.display = s === 'partial' ? 'block' : 'none';
-        if (s === 'partial') renderVrItems();
-    }
-
-    function renderVrItems() {
-        const items = (vrOrderData && vrOrderData.items) || [];
-        const list = document.getElementById('vrItemsList');
-        list.innerHTML = items.map((item, idx) => `
-            <div class="vr-item-row">
-                <input type="checkbox" id="vrItem${idx}" data-idx="${idx}">
-                <label for="vrItem${idx}" style="flex:1;margin:0;text-transform:none;font-weight:600;font-size:0.85rem;color:var(--text-main);letter-spacing:0;">${item.name}</label>
-                <span style="color:#ccc;font-size:0.75rem;">of ${item.qty}</span>
-                <input type="number" id="vrItemQty${idx}" min="1" max="${item.qty}" value="1">
-            </div>
-        `).join('') || '<p style="color:#ccc;font-size:0.85rem;">No items on this order.</p>';
-    }
-
-    let vrAnomalySeverity = null;
-    let vrAnomalyDetail = null;
-
-    async function openVoidModal() {
-        if (!['admin', 'super-admin'].includes(window.currentUserRole)) {
-            alert('Only managers can void orders. Please ask a manager to assist.');
-            return;
-        }
-
-        if (!vrOrderData) { alert('Order still loading — try again in a moment.'); return; }
-        if (vrOrderData.paymentStatus === 'Voided') {
-            alert('This invoice is already voided — no further action needed.');
-            return;
-        }
-        document.getElementById('vrError').style.display = 'none';
-        setVrScope('full');
-        document.getElementById('vrApproverEmail').value = '';
-        document.getElementById('vrApproverPin').value = '';
-
-        vrAnomalySeverity = null;
-        vrAnomalyDetail = null;
-        const banner = document.getElementById('vrAnomalyBanner');
-        banner.style.display = 'none';
-        banner.className = 'vr-anomaly-banner';
-        try {
-            const voidCheck = await SalesAnomalies.checkVoidFrequency(window.currentUserEmail);
-            if (voidCheck.flagged) {
-                vrAnomalySeverity = voidCheck.severity;
-                vrAnomalyDetail = voidCheck.detail;
-                banner.classList.add('vr-anomaly-' + voidCheck.severity);
-                banner.innerText = (voidCheck.severity === 'critical' ? '⚠ Critical: ' : '⚠ Notice: ') + voidCheck.detail;
-                banner.style.display = 'block';
-            }
-        } catch (e) {
-            console.warn('Void frequency check failed, continuing without it.', e);
-        }
-
-        const pinSection = document.getElementById('vrPinSection');
-        if (vrAnomalySeverity === 'critical') {
-            pinSection.classList.add('show');
-        } else {
-            pinSection.classList.remove('show');
-        }
-
-        document.getElementById('vrOverlay').classList.add('open');
-    }
-
-    function closeVoidModal() {
-        document.getElementById('vrOverlay').classList.remove('open');
-    }
-
-    function vrShowError(msg) {
-        const el = document.getElementById('vrError');
-        el.innerText = msg;
-        el.style.display = 'block';
-    }
-
-    async function submitVoid() {
-        const btn = document.getElementById('vrSubmitBtn');
-        document.getElementById('vrError').style.display = 'none';
-
-        try {
-            let approvedBy = null;
-            const pinRequired = vrAnomalySeverity === 'critical';
-            if (pinRequired) {
-                const approverEmail = document.getElementById('vrApproverEmail').value.trim();
-                const approverPin = document.getElementById('vrApproverPin').value;
-                if (!approverEmail || !approverPin) {
-                    vrShowError('A second manager\'s email and PIN are required to authorize this action.');
-                    return;
+          Expanded(
+            child: StreamBuilder<List<Map<String, dynamic>>>(
+              stream: InventoryData.ordersStream(),
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Text('Error loading orders: ${snapshot.error}', style: TextStyle(color: textColor)),
+                  );
                 }
-                const verifiedManager = await SalesAnomalies.verifyManagerPin(approverEmail, approverPin);
-                if (!verifiedManager) {
-                    vrShowError('Invalid manager credentials — approval denied.');
-                    return;
+                if (snapshot.connectionState == ConnectionState.waiting) {
+                  return const Center(
+                    child: CircularProgressIndicator(color: Color(0xFFF59E0B)),
+                  );
                 }
-                approvedBy = verifiedManager;
-            } else {
-                approvedBy = window.currentUserEmail || window.currentUserRole;
-            }
 
-            btn.disabled = true;
-            btn.innerText = 'Processing...';
+                final allOrders = snapshot.data ?? [];
 
-            const reasonCode = document.getElementById('vrReason').value;
-            const restockAction = document.getElementById('vrRestockAction').value;
-            let voidItems = [];
-            if (vrScope === 'partial') {
-                const allItems = vrOrderData.items || [];
-                allItems.forEach((item, idx) => {
-                    const checkbox = document.getElementById('vrItem' + idx);
-                    if (checkbox && checkbox.checked) {
-                        const qtyInput = document.getElementById('vrItemQty' + idx);
-                        voidItems.push({ productId: item.id, name: item.name, qty: parseInt(qtyInput.value) || 1, price: item.price });
-                    }
-                });
-                if (voidItems.length === 0) {
-                    vrShowError('Select at least one item for a partial void.');
-                    btn.disabled = false;
-                    btn.innerText = 'Confirm Void';
-                    return;
+                final onlineOrders = allOrders.where(_isOnlineOrder).toList();
+                final walkInOrders = allOrders.where((o) => !_isOnlineOrder(o)).toList();
+
+                final currentList = _selectedTab == 0 ? onlineOrders : walkInOrders;
+
+                final filteredList = currentList.where((o) {
+                  if (_searchFilter.trim().isEmpty) return true;
+                  final q = _searchFilter.toLowerCase();
+                  final customer = (o['recipientName'] ?? o['customerName'] ?? o['customer_name'] ?? '').toString().toLowerCase();
+                  final payload = (o['items'] ?? o['flowers'] ?? []).toString().toLowerCase();
+                  final id = (o['id'] ?? o['orderId'] ?? '').toString().toLowerCase();
+                  return customer.contains(q) || payload.contains(q) || id.contains(q);
+                }).toList();
+
+                int commerceVolume = currentList.length;
+                int pendingResolution = currentList.where((o) {
+                  final st = (o['status'] ?? 'pending').toString().toLowerCase();
+                  // "Prepared" is still open work: the order has not left the shop yet.
+                  return st.contains('pending') || st.contains('processing') || st.contains('prepared');
+                }).length;
+
+                double liquidityPipeline = 0.0;
+                for (var o in currentList) {
+                  liquidityPipeline += (o['totalAmount'] ?? o['totalPrice'] ?? o['total_amount'] ?? o['total_price'] ?? 0.0).toDouble();
                 }
-            }
 
-            const voidId = await window.generateVoidId();
-            await db.collection('voidRecords').add({
-                voidId: voidId,
-                invoiceId: vrOrderData.invoiceId || orderId,
-                orderId: orderId,
-                scope: vrScope,
-                reasonCode: reasonCode,
-                items: vrScope === 'partial' ? voidItems : (vrOrderData.items || []),
-                restockAction: restockAction,
-                initiatedBy: window.currentUserRole,
-                initiatedByEmail: window.currentUserEmail || null,
-                approvedBy: approvedBy,
-                branchId: vrOrderData.branchId || window.currentBranch,
-                timestamp: firebase.firestore.FieldValue.serverTimestamp()
-            });
+                // Today's walk-in cancellation count for the CURRENTLY
+                // relevant branch — used both to decide whether the
+                // override dialog is needed, and to show a small warning
+                // banner once the branch is approaching the limit.
+                final relevantBranchId = _selectedBranchId;
+                final todaysCancelCount = _countTodaysWalkInCancellations(walkInOrders, relevantBranchId);
 
-            await db.collection('orders').doc(orderId).update({ paymentStatus: 'Voided', status: 'Cancelled' });
+                return CustomScrollView(
+                  slivers: [
+                    if (!isDesktop)
+                      SliverAppBar(
+                        backgroundColor: cardColor,
+                        iconTheme: IconThemeData(color: textColor),
+                        elevation: 0,
+                        pinned: true,
+                        title: Text(
+                          'Orders',
+                          style: GoogleFonts.cormorantGaramond(
+                            color: textColor,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 24,
+                          ),
+                        ),
+                        actions: [
+                          if (isAdmin && relevantBranchId != null)
+                            IconButton(
+                              icon: const Icon(Icons.vpn_key_outlined),
+                              tooltip: 'Manage Override Codes',
+                              onPressed: () => _showManageOverrideCodesDialog(
+                                  relevantBranchId, _branchName ?? 'This Branch'),
+                            ),
+                          IconButton(
+                            icon: const Icon(Icons.receipt_long_rounded),
+                            tooltip: 'Invoice Portal',
+                            onPressed: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => InvoicePortalPage(role: widget.role),
+                                ),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
 
-            const itemsToProcess = vrScope === 'partial' ? voidItems : (vrOrderData.items || []);
-            if (restockAction === 'restock') {
-                for (const item of itemsToProcess) {
-                    const pid = item.productId || item.id;
-                    if (!pid) continue;
-                    const productRef = getBranchPath('inventory').doc(pid);
-                    await db.runTransaction(async (transaction) => {
-                        const pdoc = await transaction.get(productRef);
-                        if (!pdoc.exists) return;
-                        const newStock = (pdoc.data().stock || 0) + (item.qty || 0);
-                        transaction.update(productRef, { stock: newStock });
-                    });
-                }
-            }
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _buildTopBar(cardColor, textColor, subTextColor, borderColor, isDark, isSuperAdmin, user, effectiveRole, isAdmin),
+                            const SizedBox(height: 32),
 
-            const voidValue = itemsToProcess.reduce((sum, it) => sum + (parseFloat(it.price || 0) * parseInt(it.qty || 0)), 0);
-            await db.collection('salesLedger').add({
-                voidId: voidId,
-                orderId: orderId,
-                branchId: vrOrderData.branchId || window.currentBranch,
-                amount: -Math.abs(voidValue || vrOrderData.total_price || vrOrderData.total_amount || 0),
-                type: 'void',
-                timestamp: firebase.firestore.FieldValue.serverTimestamp()
-            });
+                            if (isDesktop)
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Orders',
+                                        style: GoogleFonts.cormorantGaramond(
+                                          fontSize: 32,
+                                          fontWeight: FontWeight.bold,
+                                          color: textColor,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        'Track and manage customer orders.',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          color: subTextColor,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  Row(
+                                    children: [
+                                      if (isAdmin && relevantBranchId != null)
+                                        Padding(
+                                          padding: const EdgeInsets.only(right: 12),
+                                          child: OutlinedButton.icon(
+                                            icon: const Icon(Icons.vpn_key_outlined, size: 16),
+                                            label: const Text('Override Codes'),
+                                            onPressed: () => _showManageOverrideCodesDialog(
+                                                relevantBranchId, _branchName ?? 'This Branch'),
+                                          ),
+                                        ),
+                                      SizedBox(
+                                        width: 260,
+                                        height: 42,
+                                        child: TextField(
+                                          controller: _filterController,
+                                          onChanged: (val) => setState(() => _searchFilter = val),
+                                          style: TextStyle(fontSize: 13, color: textColor),
+                                          decoration: InputDecoration(
+                                            hintText: 'Filter Manifests...',
+                                            hintStyle: TextStyle(fontSize: 12, color: subTextColor),
+                                            prefixIcon: Icon(Icons.search, size: 18, color: subTextColor),
+                                            contentPadding: EdgeInsets.zero,
+                                            filled: true,
+                                            fillColor: isDark ? const Color(0xFF222222) : const Color(0xFFF1F5F9),
+                                            border: OutlineInputBorder(
+                                              borderRadius: BorderRadius.circular(12),
+                                              borderSide: BorderSide(color: borderColor),
+                                            ),
+                                            enabledBorder: OutlineInputBorder(
+                                              borderRadius: BorderRadius.circular(12),
+                                              borderSide: BorderSide(color: borderColor),
+                                            ),
+                                            focusedBorder: OutlineInputBorder(
+                                              borderRadius: BorderRadius.circular(12),
+                                              borderSide: const BorderSide(color: Color(0xFFF59E0B)),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
 
-            await db.collection('notifications').add({
-                title: 'Order Voided',
-                message: `${voidId} — ${reasonCode} (approved by ${approvedBy})`,
-                type: 'warning',
-                branchId: vrOrderData.branchId || window.currentBranch,
-                created_at: firebase.firestore.FieldValue.serverTimestamp(),
-                read: false
-            });
+                            const SizedBox(height: 24),
 
-            if (vrAnomalySeverity) {
-                await SalesAnomalies.logAnomaly({
-                    type: 'void_spike',
-                    severity: vrAnomalySeverity,
-                    detail: vrAnomalyDetail,
-                    branchId: vrOrderData.branchId || window.currentBranch,
-                    orderId: orderId,
-                    invoiceId: vrOrderData.invoiceId || orderId,
-                    overriddenBy: pinRequired ? approvedBy : null
-                });
-            }
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              physics: const BouncingScrollPhysics(),
+                              child: Row(
+                                children: [
+                                  _buildTabBtn(
+                                    index: 0,
+                                    label: 'Online Orders',
+                                    count: onlineOrders.length,
+                                    icon: Icons.language,
+                                    isDark: isDark,
+                                    textColor: textColor,
+                                    borderColor: borderColor,
+                                    cardColor: cardColor,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  _buildTabBtn(
+                                    index: 1,
+                                    label: 'Walk-in Orders',
+                                    count: walkInOrders.length,
+                                    icon: Icons.storefront,
+                                    isDark: isDark,
+                                    textColor: textColor,
+                                    borderColor: borderColor,
+                                    cardColor: cardColor,
+                                  ),
+                                ],
+                              ),
+                            ),
 
-            closeVoidModal();
-        } catch (err) {
-            vrShowError('Error: ' + err.message);
-        } finally {
-            btn.disabled = false;
-            btn.innerText = 'Confirm Void';
-        }
+                            if (_selectedTab == 1 && todaysCancelCount >= _dailyCancelLimit) ...[
+                              const SizedBox(height: 16),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: Colors.red.withOpacity(isDark ? 0.15 : 0.08),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: Colors.red.withOpacity(0.3)),
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.lock_clock, color: Colors.redAccent, size: 18),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        'This branch has hit $todaysCancelCount walk-in cancellations today. Further cancellations need a manager override code.',
+                                        style: const TextStyle(
+                                            fontSize: 12, color: Colors.redAccent, fontWeight: FontWeight.bold),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+
+                            const SizedBox(height: 20),
+
+                            Row(
+                              children: [
+                                _buildMetricBox(
+                                  'COMMERCE VOLUME',
+                                  '$commerceVolume',
+                                  Icons.shopping_bag_outlined,
+                                  isDark,
+                                  cardColor,
+                                  borderColor,
+                                  textColor,
+                                  subTextColor,
+                                ),
+                                const SizedBox(width: 16),
+                                _buildMetricBox(
+                                  'PENDING RESOLUTION',
+                                  '$pendingResolution',
+                                  Icons.history,
+                                  isDark,
+                                  cardColor,
+                                  borderColor,
+                                  textColor,
+                                  subTextColor,
+                                ),
+                                const SizedBox(width: 16),
+                                _buildMetricBox(
+                                  'LIQUIDITY PIPELINE',
+                                  '₱${liquidityPipeline.toStringAsFixed(2)}',
+                                  Icons.show_chart,
+                                  isDark,
+                                  cardColor,
+                                  borderColor,
+                                  textColor,
+                                  subTextColor,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 24),
+
+                            Container(
+                              decoration: BoxDecoration(
+                                color: cardColor,
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(color: borderColor, width: 1.5),
+                                boxShadow: [
+                                  if (!isDark)
+                                    BoxShadow(
+                                      color: Colors.black.withValues(alpha: 0.02),
+                                      blurRadius: 10,
+                                      offset: const Offset(0, 4),
+                                    ),
+                                ],
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.all(24),
+                                    child: Text(
+                                      _selectedTab == 0 ? 'Online Orders Log' : 'Walk-in Orders Log',
+                                      style: GoogleFonts.cormorantGaramond(
+                                        fontSize: 22,
+                                        fontWeight: FontWeight.bold,
+                                        color: textColor,
+                                      ),
+                                    ),
+                                  ),
+                                  Divider(height: 1, color: borderColor),
+
+                                  LayoutBuilder(
+                                    builder: (context, constraints) {
+                                      return SingleChildScrollView(
+                                        scrollDirection: Axis.horizontal,
+                                        physics: const BouncingScrollPhysics(),
+                                        child: SizedBox(
+                                          width: max(constraints.maxWidth, 900),
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                                            children: [
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+                                                color: isDark ? const Color(0xFF222222) : const Color(0xFFF8FAFC),
+                                                child: Row(
+                                                  children: [
+                                                    Expanded(
+                                                      flex: 3,
+                                                      child: Text(
+                                                        'CLIENTELE',
+                                                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: subTextColor, letterSpacing: 1.0),
+                                                      ),
+                                                    ),
+                                                    Expanded(
+                                                      flex: 3,
+                                                      child: Text(
+                                                        'PAYLOAD SUMMARY',
+                                                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: subTextColor, letterSpacing: 1.0),
+                                                      ),
+                                                    ),
+                                                    Expanded(
+                                                      flex: 2,
+                                                      child: Text(
+                                                        'VALUATION',
+                                                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: subTextColor, letterSpacing: 1.0),
+                                                      ),
+                                                    ),
+                                                    Expanded(
+                                                      flex: 2,
+                                                      child: Text(
+                                                        'TIMELINE',
+                                                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: subTextColor, letterSpacing: 1.0),
+                                                      ),
+                                                    ),
+                                                    Expanded(
+                                                      flex: 4,
+                                                      child: Text(
+                                                        'FULFILLMENT STEP',
+                                                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: subTextColor, letterSpacing: 1.0),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              Divider(height: 1, color: borderColor),
+
+                                              if (filteredList.isEmpty)
+                                                Container(
+                                                  height: 160,
+                                                  alignment: Alignment.center,
+                                                  child: Text(
+                                                    'No manifests found in this section.',
+                                                    style: TextStyle(color: subTextColor, fontSize: 13, fontStyle: FontStyle.italic),
+                                                  ),
+                                                )
+                                              else
+                                                ListView.separated(
+                                                  shrinkWrap: true,
+                                                  physics: const NeverScrollableScrollPhysics(),
+                                                  itemCount: filteredList.length,
+                                                  separatorBuilder: (context, index) => Divider(
+                                                    height: 1,
+                                                    color: borderColor,
+                                                  ),
+                                                  itemBuilder: (context, index) {
+                                                    final order = filteredList[index];
+                                                    final orderId = (order['id'] ?? order['orderId'] ?? '').toString();
+                                                    final customerName = (order['recipientName'] ?? order['customerName'] ?? order['customer_name'] ?? 'Walk-in Customer').toString();
+
+                                                    final rawItems = order['items'] ?? order['flowers'] ?? [];
+                                                    List<String> itemSummaries = [];
+                                                    if (rawItems is List) {
+                                                      for (var item in rawItems) {
+                                                        if (item is Map) {
+                                                          final name = item['name'] ?? 'Item';
+                                                          final qty = item['qty'] ?? item['quantity'] ?? 1;
+                                                          itemSummaries.add('$name ($qty)');
+                                                        }
+                                                      }
+                                                    }
+                                                    final payloadSummary = itemSummaries.isNotEmpty
+                                                        ? itemSummaries.join(', ')
+                                                        : (order['occasion'] ?? 'Custom Order Bouquet');
+
+                                                    final totalValuation = (order['totalAmount'] ?? order['totalPrice'] ?? order['total_amount'] ?? order['total_price'] ?? 0.0).toDouble();
+
+                                                    final rawDate = order['createdAt'] ?? order['timestamp'];
+                                                    DateTime date = DateTime.now();
+                                                    if (rawDate is Timestamp) {
+                                                      date = rawDate.toDate();
+                                                    } else if (rawDate is String) {
+                                                      date = DateTime.tryParse(rawDate) ?? DateTime.now();
+                                                    }
+                                                    final timelineStr = DateFormat('M/d/yyyy').format(date);
+
+
+                                                    // The order photo: the POS proof photo, or the AR bouquet
+                                                    // photo (the reference for making it). Null when neither exists.
+                                                    final proofUrl = orderPhotoUrl(order);
+                                                    final isBouquetPhoto = orderPhotoIsBouquet(order);
+
+                                                    return Padding(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
+                                                      child: Row(
+                                                        children: [
+                                                          Expanded(
+                                                            flex: 3,
+                                                            child: Row(
+                                                              children: [
+                                                                CircleAvatar(
+                                                                  radius: 16,
+                                                                  backgroundColor: const Color(0xFFF59E0B).withValues(alpha: 0.15),
+                                                                  child: Text(
+                                                                    customerName.isNotEmpty ? customerName[0].toUpperCase() : 'C',
+                                                                    style: const TextStyle(
+                                                                      fontSize: 12,
+                                                                      fontWeight: FontWeight.bold,
+                                                                      color: Color(0xFFF59E0B),
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                                const SizedBox(width: 12),
+                                                                Expanded(
+                                                                  child: Text(
+                                                                    customerName,
+                                                                    style: TextStyle(
+                                                                      fontWeight: FontWeight.bold,
+                                                                      fontSize: 13,
+                                                                      color: textColor,
+                                                                    ),
+                                                                    overflow: TextOverflow.ellipsis,
+                                                                  ),
+                                                                ),
+                                                                if (proofUrl != null)
+                                                                  IconButton(
+                                                                    tooltip: isBouquetPhoto ? 'View bouquet photo' : 'View proof of order',
+                                                                    visualDensity: VisualDensity.compact,
+                                                                    icon: Icon(
+                                                                        isBouquetPhoto ? Icons.local_florist : Icons.photo_camera_outlined,
+                                                                        size: 18,
+                                                                        color: const Color(0xFFF59E0B)),
+                                                                    onPressed: () => showProofOfOrderViewer(
+                                                                      context,
+                                                                      url: proofUrl,
+                                                                      caption: isBouquetPhoto
+                                                                          ? 'Custom AR Bouquet (make it like this) • ${customerName}'
+                                                                          : 'Proof of order • ${customerName}',
+                                                                    ),
+                                                                  ),
+                                                              ],
+                                                            ),
+                                                          ),
+                                                          Expanded(
+                                                            flex: 3,
+                                                            child: Padding(
+                                                              padding: const EdgeInsets.only(right: 12.0),
+                                                              child: Text(
+                                                                payloadSummary,
+                                                                style: TextStyle(
+                                                                  fontSize: 12,
+                                                                  color: subTextColor,
+                                                                ),
+                                                                overflow: TextOverflow.ellipsis,
+                                                                maxLines: 2,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                          Expanded(
+                                                            flex: 2,
+                                                            child: Text(
+                                                              '₱${totalValuation.toStringAsFixed(2)}',
+                                                              style: TextStyle(
+                                                                fontWeight: FontWeight.bold,
+                                                                fontSize: 13,
+                                                                color: textColor,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                          Expanded(
+                                                            flex: 2,
+                                                            child: Text(
+                                                              timelineStr,
+                                                              style: TextStyle(
+                                                                fontSize: 12,
+                                                                color: subTextColor,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                    Expanded(
+                                                      flex: 4,
+                                                      child: _buildStatusCell(
+                                                        orderId: orderId,
+                                                        order: order,
+                                                        online: _selectedTab == 0,
+                                                        todaysCancelCount: todaysCancelCount,
+                                                        isDark: isDark,
+                                                        textColor: textColor,
+                                                        subTextColor: subTextColor,
+                                                      ),
+                                                    ),
+                                                        ],
+                                                      ),
+                                                    );
+                                                  },
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 40),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 40.0),
+                        child: Center(
+                          child: Text(
+                            '© 2026 BloomyPro Inventory System',
+                            style: TextStyle(color: subTextColor, fontSize: 10),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The "Fulfillment Step" cell of one row (the app's version of
+  /// buildStatusCell() on the website): a coloured status pill, small progress
+  /// dots, and ONE button for the next step. There is no dropdown any more, so a
+  /// stage can't be skipped. Walk-in orders also get a Cancel button.
+  Widget _buildStatusCell({
+    required String orderId,
+    required Map<String, dynamic> order,
+    required bool online,
+    required int todaysCancelCount,
+    required bool isDark,
+    required Color textColor,
+    required Color subTextColor,
+  }) {
+    final status = _normalizeStatus(order['status'], online);
+    final flow = online ? _onlineFlow : _walkInFlow;
+    final reachedIndex = flow.indexOf(status); // -1 for cancelled
+    final next = _nextStatusFor(status, online);
+    final busy = _busyOrderIds.contains(orderId);
+
+    final bool isCancelled = status == 'CANCELLED';
+    final bool isConfirmed = status == 'CONFIRMED';
+    // Locked by something other than "finished" (e.g. a void in progress): hands off.
+    final bool isLockedOther = order['locked'] == true && !isCancelled && !isConfirmed;
+    final bool awaitingDriver = online && status == 'IN TRANSIT';
+
+    final pillColor = _statusColors[status] ?? Colors.grey;
+
+    // ---- Buttons / note ----
+    final List<Widget> actions = [];
+
+    if (!isLockedOther && next != null) {
+      actions.add(
+        ElevatedButton.icon(
+          onPressed: busy ? null : () => _advanceOrder(orderId, online, status),
+          icon: busy
+              ? const SizedBox(
+              width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+              : Icon(_nextActionIcon[next] ?? Icons.arrow_forward, size: 14),
+          label: Text(
+            (_nextActionText[next] ?? 'Next').toUpperCase(),
+            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 0.3),
+          ),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFFF59E0B),
+            foregroundColor: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            minimumSize: Size.zero,
+            elevation: 0,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+        ),
+      );
     }
-</script>
 
-<?php include 'templates/footer.php'; ?>
+    // Walk-in only: Cancel stays available until the sale is Confirmed.
+    if (!online && !isConfirmed && !isCancelled && !isLockedOther) {
+      actions.add(
+        OutlinedButton.icon(
+          onPressed: busy ? null : () => _handleCancelWalkIn(orderId, order, todaysCancelCount),
+          icon: const Icon(Icons.block, size: 13),
+          label: const Text('CANCEL', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+          style: OutlinedButton.styleFrom(
+            foregroundColor: Colors.redAccent,
+            side: BorderSide(color: Colors.redAccent.withOpacity(0.5)),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            minimumSize: Size.zero,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          ),
+        ),
+      );
+    }
+
+    String? note;
+    if (isLockedOther) {
+      note = 'Locked — no further steps.';
+    } else if (isCancelled) {
+      note = 'Order voided — no further steps.';
+    } else if (isConfirmed) {
+      note = 'Completed — no further steps.';
+    } else if (awaitingDriver) {
+      note = "Waiting for the driver's proof of delivery.";
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: pillColor.withOpacity(0.16),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  (_statusLabels[status] ?? status).toUpperCase(),
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 0.6,
+                    color: pillColor,
+                    decoration: isCancelled ? TextDecoration.lineThrough : null,
+                  ),
+                ),
+              ),
+            ),
+            if (!isCancelled) ...[
+              const SizedBox(width: 8),
+              // Progress dots: one per stage in this channel's flow; filled = already reached.
+              for (int i = 0; i < flow.length; i++)
+                Container(
+                  width: 7,
+                  height: 7,
+                  margin: const EdgeInsets.only(right: 4),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: i <= reachedIndex
+                        ? const Color(0xFFF59E0B)
+                        : (isDark ? const Color(0xFF3A3A3A) : const Color(0xFFE5E5E5)),
+                  ),
+                ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (actions.isNotEmpty) Wrap(spacing: 8, runSpacing: 6, children: actions),
+        if (note != null)
+          Padding(
+            padding: EdgeInsets.only(top: actions.isNotEmpty ? 6 : 0),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isLockedOther || isConfirmed) ...[
+                  const Icon(Icons.lock, size: 11, color: Colors.green),
+                  const SizedBox(width: 4),
+                ],
+                Flexible(
+                  child: Text(note, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: subTextColor)),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildTopBar(Color cardColor, Color textColor, Color subTextColor, Color borderColor, bool isDark, bool isSuperAdmin, User? user, String role, bool isAdmin) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: cardColor,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderColor, width: 1.5),
+        boxShadow: [
+          if (!isDark)
+            BoxShadow(color: Colors.black.withValues(alpha: 0.02), blurRadius: 10, offset: const Offset(0, 4))
+        ],
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 3,
+            child: isSuperAdmin
+                ? StreamBuilder<List<Map<String, dynamic>>>(
+              stream: InventoryData.getBranchesStream(),
+              builder: (context, snapshot) {
+                final branches = snapshot.data ?? [];
+
+                final bool selectedExists =
+                    _selectedBranchId != null &&
+                        branches.any((b) => b['id'] == _selectedBranchId);
+                final String? safeValue = selectedExists ? _selectedBranchId : null;
+
+                return DropdownButtonHideUnderline(
+                  child: DropdownButton<String?>(
+                    value: safeValue,
+                    isExpanded: true,
+                    hint: Text(
+                      _branchName ?? 'All Branches',
+                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: textColor),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    icon: const Icon(Icons.keyboard_arrow_down, color: Color(0xFFF59E0B)),
+                    dropdownColor: cardColor,
+                    onChanged: (branchId) {
+                      setState(() {
+                        _selectedBranchId = branchId;
+                        InventoryData.selectedBranchId = branchId;
+                        if (branchId == null) {
+                          _branchName = 'All Branches (Super Admin)';
+                        } else {
+                          final branch = branches.firstWhere((b) => b['id'] == branchId);
+                          _branchName = branch['name'];
+                        }
+                      });
+                    },
+                    items: [
+                      const DropdownMenuItem(value: null, child: Text('All Branches')),
+                      ...branches.map((b) => DropdownMenuItem(
+                        value: b['id'] as String,
+                        child: Text(b['name'] as String),
+                      )),
+                    ],
+                  ),
+                );
+              },
+            )
+                : Text(
+              _branchName ?? '',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: textColor),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+
+          const SizedBox(width: 12),
+          Icon(Icons.notifications_none_rounded, color: subTextColor, size: 20),
+          const SizedBox(width: 12),
+          Container(height: 20, width: 1, color: borderColor),
+          const SizedBox(width: 12),
+
+          StreamBuilder<DocumentSnapshot>(
+            stream: user != null
+                ? FirebaseFirestore.instance.collection('users').doc(user.uid).snapshots()
+                : null,
+            builder: (context, snapshot) {
+              final userData = snapshot.data?.data() as Map<String, dynamic>?;
+              final firstName = (userData?['firstName'] ?? '').toString();
+              final displayName = firstName.isNotEmpty
+                  ? firstName
+                  : (user?.email?.split('@')[0] ?? (isAdmin ? 'Admin' : 'Staff'));
+              final photoUrl = (userData?['photoUrl'] ?? '').toString();
+              final avatarLetter = displayName.isNotEmpty ? displayName[0].toUpperCase() : 'A';
+
+              return Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          displayName,
+                          style: GoogleFonts.inter(
+                            color: textColor,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          role.toUpperCase(),
+                          style: TextStyle(
+                            fontSize: 9,
+                            letterSpacing: 1.0,
+                            fontWeight: FontWeight.w600,
+                            color: subTextColor,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  CircleAvatar(
+                    backgroundColor: const Color(0xFFF59E0B).withValues(alpha: 0.15),
+                    radius: 16,
+                    backgroundImage: photoUrl.isNotEmpty ? NetworkImage(photoUrl) : null,
+                    child: photoUrl.isEmpty
+                        ? Text(avatarLetter, style: const TextStyle(color: Color(0xFFF59E0B), fontWeight: FontWeight.bold, fontSize: 12))
+                        : null,
+                  ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMetricBox(
+      String label,
+      String value,
+      IconData icon,
+      bool isDark,
+      Color cardColor,
+      Color borderColor,
+      Color textColor,
+      Color subTextColor,
+      ) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          color: cardColor,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: borderColor, width: 1.5),
+          boxShadow: [
+            if (!isDark)
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.02),
+                blurRadius: 10,
+                offset: const Offset(0, 4),
+              ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 9,
+                fontWeight: FontWeight.bold,
+                color: subTextColor,
+                letterSpacing: 0.5,
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      value,
+                      maxLines: 1,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 24,
+                        fontWeight: FontWeight.bold,
+                        color: textColor,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF59E0B).withValues(alpha: 0.1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(icon, color: const Color(0xFFF59E0B), size: 18),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTabBtn({
+    required int index,
+    required String label,
+    required int count,
+    required IconData icon,
+    required bool isDark,
+    required Color textColor,
+    required Color borderColor,
+    required Color cardColor,
+  }) {
+    final bool isSelected = _selectedTab == index;
+    return GestureDetector(
+      onTap: () => setState(() => _selectedTab = index),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFFF59E0B).withValues(alpha: 0.1) : cardColor,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: isSelected ? const Color(0xFFF59E0B) : borderColor,
+            width: isSelected ? 1.5 : 1.5,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 16, color: isSelected ? const Color(0xFFF59E0B) : Colors.grey),
+            const SizedBox(width: 8),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+                color: isSelected ? const Color(0xFFF59E0B) : textColor,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: isSelected ? const Color(0xFFF59E0B) : Colors.grey.withValues(alpha: 0.2),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                '$count',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                  color: isSelected ? Colors.white : textColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Thrown inside the status transaction when the order is no longer where this
+/// screen thinks it is (moved, locked, or deleted by someone else).
+class _StaleOrderException implements Exception {
+  final String message;
+  _StaleOrderException(this.message);
+}

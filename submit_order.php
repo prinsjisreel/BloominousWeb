@@ -107,6 +107,7 @@ require_once __DIR__ . '/includes/firestore_rest.php';
 require_once __DIR__ . '/includes/rate_limiter.php';
 require_once __DIR__ . '/includes/fraud_activity.php';
 require_once __DIR__ . '/includes/order_pricing.php';
+require_once __DIR__ . '/includes/ar_labor.php';
 require_once __DIR__ . '/includes/abstractapi_ip_client.php';
 require_once __DIR__ . '/includes/abstractapi_phone_client.php';
 
@@ -320,6 +321,16 @@ $isGift = ($body['isGift'] ?? false) === true;
 $branchId = (string) $body['branchId'];
 $customerLat = isset($body['customerLat']) && $body['customerLat'] !== '' ? (float) $body['customerLat'] : null;
 $customerLng = isset($body['customerLng']) && $body['customerLng'] !== '' ? (float) $body['customerLng'] : null;
+// The phone's REAL GPS position (the app sends it separately from the delivery
+// address, and only when it knows it). Used by check 5c below. Missing, empty or
+// out-of-range values count as "unknown", never as a mismatch.
+$deviceLat = isset($body['deviceLat']) && is_numeric($body['deviceLat']) ? (float) $body['deviceLat'] : null;
+$deviceLng = isset($body['deviceLng']) && is_numeric($body['deviceLng']) ? (float) $body['deviceLng'] : null;
+if ($deviceLat === null || $deviceLng === null
+    || $deviceLat < -90 || $deviceLat > 90 || $deviceLng < -180 || $deviceLng > 180) {
+    $deviceLat = null;
+    $deviceLng = null;
+}
 $normalizedPhone = preg_replace('/[^0-9+]/', '', $body['phone']);
 
 if (!bloom_is_valid_doc_id($branchId)) {
@@ -370,8 +381,8 @@ try {
                 }
             } else {
                 $areaDistanceKm = bloom_haversine_km((float) $areaBranchLat, (float) $areaBranchLng, $destLat, $destLng);
-                // 0.05 km of slack so rounding differences never reject a valid address.
-                if ($areaDistanceKm > (float) $areaRadiusKm + 0.05) {
+                // Whole km only: the decimals are ignored, so 35.2 km counts as 35 km.
+                if (floor($areaDistanceKm) > (float) $areaRadiusKm) {
                     bloom_json_response([
                         'success' => false,
                         'code' => 'OUT_OF_DELIVERY_AREA',
@@ -427,6 +438,31 @@ if ($paymentMethod === 'cod' && bloom_customer_cod_blocked($customer, $isRestric
 $notes = trim(strip_tags((string) ($body['notes'] ?? '')));
 $notes = function_exists('mb_substr') ? mb_substr($notes, 0, 500) : substr($notes, 0, 500);
 
+// The delivery time the customer chose at checkout (web and app send the same shape):
+//   {mode:'asap'}  or  {mode:'asap', time:'HH:mm'}  or
+//   {mode:'scheduled', date:'yyyy-MM-dd', slot:'HH:mm-HH:mm'}
+// Only a well-formed value is saved; anything else falls back to plain ASAP, so a
+// customer can never store junk text on an order. This is what the My Orders cards,
+// the receipt and the rider app show as "Your chosen delivery".
+$deliverySchedule = ['mode' => 'asap'];
+$schedIn = $body['deliverySchedule'] ?? null;
+if (is_array($schedIn)) {
+    if (($schedIn['mode'] ?? '') === 'scheduled') {
+        $schedDate = (string) ($schedIn['date'] ?? '');
+        $schedSlot = (string) ($schedIn['slot'] ?? '');
+        $dateObj = DateTime::createFromFormat('Y-m-d', $schedDate);
+        $dateOk = $dateObj && $dateObj->format('Y-m-d') === $schedDate;
+        if ($dateOk && preg_match('/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/', $schedSlot)) {
+            $deliverySchedule = ['mode' => 'scheduled', 'date' => $schedDate, 'slot' => $schedSlot];
+        }
+    } else {
+        $schedTime = (string) ($schedIn['time'] ?? '');
+        if (preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $schedTime)) {
+            $deliverySchedule['time'] = $schedTime;
+        }
+    }
+}
+
 // Every fraud activity this order triggers is collected here. Each entry is
 // { category, code, reason } built by bloom_fraud_activity().
 $fraudActivities = [];
@@ -447,6 +483,32 @@ try {
 
 $items = $pricing['items'];
 $subtotal = $pricing['subtotal'];
+
+// --- 3b-2. AR bouquet labor (custom AR bouquet orders ONLY) ---
+// The app marks an AR order by sending a `bouquet` object. Regular shop orders
+// never have one, so they never pay labor. The amount is NOT taken from the
+// client: it is worked out here from the owner's rules (settings/labor_config,
+// edited in labor_settings.php) using the server-priced flowers subtotal.
+$bouquetIn = isset($body['bouquet']) && is_array($body['bouquet']) ? $body['bouquet'] : null;
+$isCustomBouquet = $bouquetIn !== null;
+$laborCost = 0.0;
+$laborSeason = null;
+$bouquetSaved = null;
+if ($isCustomBouquet) {
+    $labor = bloom_compute_ar_labor($subtotal);
+    $laborCost = $labor['laborCost'];
+    $laborSeason = $labor['season'];
+    // Only plain text fields are kept; the photo link must be https.
+    $bouquetImage = isset($bouquetIn['imageUrl']) && is_string($bouquetIn['imageUrl']) && preg_match('#^https://#i', $bouquetIn['imageUrl'])
+        ? substr($bouquetIn['imageUrl'], 0, 1000) : null;
+    $bouquetSaved = [
+        'name' => substr(trim(strip_tags((string) ($bouquetIn['name'] ?? 'Custom AR Bouquet'))), 0, 100),
+        'wrapper' => substr(trim(strip_tags((string) ($bouquetIn['wrapper'] ?? ''))), 0, 100),
+    ];
+    if ($bouquetImage !== null) {
+        $bouquetSaved['imageUrl'] = $bouquetImage;
+    }
+}
 
 // The client's own subtotal is kept ONLY to compare. If it claimed LESS
 // than the real price, record it (Payment Fraud). Not blocked: the order is
@@ -597,7 +659,7 @@ if ($recentOrderCount === 1) {
 // --- 4b. Rule 13: the customer's OWN history (Payment Fraud) ---
 // Reuses $pastOrderRows from section 4 (no extra query). The total is the
 // server-priced amount that will really be charged.
-$finalTotal = round($subtotal + $shippingFee, 2);
+$finalTotal = round($subtotal + $laborCost + $shippingFee, 2);
 $historyBaseline = bloom_build_history_baseline($pastOrderRows);
 
 if (bloom_history_amount_deviates($historyBaseline, $finalTotal)) {
@@ -682,6 +744,34 @@ if (!$isGift && $customerLat !== null && $customerLng !== null) {
     }
 }
 
+// --- 5c. Phone far from the delivery address (soft sign) ---
+// Compares where the PHONE is with where the flowers are going. Only a hint:
+//   - skipped for gifts (sending flowers to someone else is the honest reason),
+//   - skipped when the phone's position or the destination is unknown,
+//   - skipped when this customer already had an order DELIVERED to this same
+//     address (a trusted place),
+//   - only counts when the gap is BLOOM_LOCATION_MISMATCH_KM or more.
+// It is recorded on this order, added to the account, and taken off the account
+// again after the order is delivered (bloom_forgive_location_mismatch()).
+if (!$isGift && $deviceLat !== null && $deviceLng !== null && $destLat !== null && $destLng !== null) {
+    $phoneToAddressKm = bloom_haversine_km($deviceLat, $deviceLng, $destLat, $destLng);
+    if ($phoneToAddressKm >= BLOOM_LOCATION_MISMATCH_KM) {
+        $addressDeliveredBefore = false;
+        foreach ($pastOrderRows as $pastRow) {
+            $pastOrder = is_array($pastRow['data'] ?? null) ? $pastRow['data'] : [];
+            $pastStatus = strtolower(trim((string) ($pastOrder['status'] ?? '')));
+            if (in_array($pastStatus, BLOOM_COMPLETED_ORDER_STATUSES, true)
+                && (string) ($pastOrder['normalizedAddress'] ?? '') === $normalizedAddress) {
+                $addressDeliveredBefore = true;
+                break;
+            }
+        }
+        if (!$addressDeliveredBefore) {
+            $fraudActivities[] = bloom_fraud_activity('account_takeover', BLOOM_LOCATION_MISMATCH_CODE, BLOOM_LOCATION_MISMATCH_REASON);
+        }
+    }
+}
+
 // --- 5b. Triage for THIS order only ---
 // fraudCodes / riskScore / riskLevel from this order's own activities.
 // (The customer's account-wide values are built in section 6.)
@@ -695,7 +785,18 @@ $orderRisk = bloom_build_fraud_order_fields($fraudActivities);
 // bloom_build_fraud_customer_update() also writes the account-wide
 // fraudCodes / riskScore / riskLevel (whole history, merged).
 $now = bloom_rest_now();
+// Forgive an earlier "phone far from address" sign once those orders were
+// delivered. Done BEFORE this order's own signs are merged in, so a customer
+// who keeps ordering from other places never piles up more than one open sign.
+$forgiven = bloom_forgive_location_mismatch($customer, $pastOrderRows);
+if (!empty($forgiven)) {
+    $customer = array_merge($customer, $forgiven);
+}
 $customerUpdate = bloom_build_fraud_customer_update($customer, $fraudActivities, $now);
+if (!empty($forgiven)) {
+    // build_update returns nothing when this order has no signs; save the forgiveness anyway.
+    $customerUpdate = array_merge($forgiven, $customerUpdate);
+}
 
 if ($hasHardEvidence) {
     $customerUpdate['isRestricted'] = true;
@@ -772,9 +873,14 @@ $orderId = bloom_firestore_add_document_rest('orders', [
     'phone' => $normalizedPhone,
     'payment_method' => $paymentMethod,
     'notes' => $notes,
+    'deliverySchedule' => $deliverySchedule,   // the delivery time the customer chose
     'items' => $items,                     // server-priced lines (real name/price)
     'subtotal' => $subtotal,               // server-computed
     'clientSubtotal' => $clientSubtotal,   // what the client claimed, for admin review
+    'laborCost' => $laborCost,             // AR bouquet labor (0 for regular orders)
+    'laborSeason' => $laborSeason,         // which season's rate was used (null = regular days)
+    'isCustomBouquet' => $isCustomBouquet,
+    'bouquet' => $bouquetSaved,
     'shipping_fee' => $shippingFee,
     'total_price' => $finalTotal,          // what PayMongo / the rider will collect
     'branchId' => $branchId,
@@ -845,6 +951,7 @@ bloom_json_response([
     'orderId' => $orderId,
     'invoiceId' => $invoiceId,
     'subtotal' => $subtotal,
+    'laborCost' => $laborCost,
     'shippingFee' => $shippingFee,
     'total' => $finalTotal,
 ]);

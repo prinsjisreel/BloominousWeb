@@ -1,0 +1,93 @@
+/* ==========================================================================
+   Bloominous — landing page responsive layer (additive, scoped to
+   body.landing-page). Desktop (>= 1024px) is untouched.
+   ========================================================================== */
+.landing-page { overflow-x: hidden; }
+.landing-page img { max-width: 100%; }
+
+/* ---------- Tablet & phone (< 1024px) ---------- */
+@media screen and (max-width: 1023px) {
+    .landing-page .glass-nav { background: rgba(255,255,255,.92); }
+    .landing-page .hero-section { height: auto; min-height: 80vh; min-height: 80svh; padding: 72px 0; }
+    .landing-page .hero-section h2 { font-size: clamp(2.6rem, 9vw, 4.5rem); }
+    .landing-page .py-32 { padding-top: 5rem; padding-bottom: 5rem; }
+}
+
+/* ---------- Featured Collections: header tidy + ONE swipeable row (< 1024px) ---------- */
+@media screen and (max-width: 1023px) {
+    /* title + blurb stack neatly, left-aligned (was right-aligned and uneven) */
+    .landing-page #featured > .flex { flex-direction: column !important; align-items: flex-start !important; text-align: left; gap: 12px !important; margin-bottom: 1.5rem !important; }
+    .landing-page #featured > .flex p { max-width: 36rem; }
+
+    /* the product list becomes a horizontal, snap-to-card slider */
+    .landing-page #featured-products {
+        display: flex !important;
+        flex-wrap: nowrap;
+        gap: 16px !important;
+        overflow-x: auto;
+        overflow-y: hidden;
+        -webkit-overflow-scrolling: touch;
+        scroll-snap-type: x mandatory;
+        scrollbar-width: none;
+        margin-left: -20px; margin-right: -20px;   /* slider runs edge to edge... */
+        padding: 6px 20px 18px;                    /* ...but the first card still lines up with the heading */
+        scroll-padding-left: 20px;
+    }
+    .landing-page #featured-products::-webkit-scrollbar { display: none; }
+    .landing-page #featured-products > .product-card { flex: 0 0 min(72vw, 300px); scroll-snap-align: start; }
+    .landing-page #featured-products > .col-span-full { flex: 0 0 100%; }   /* loading / empty message stays full width */
+}
+
+/* ---------- Phone (< 768px) ---------- */
+@media screen and (max-width: 767px) {
+    .landing-page .glass-nav { padding-top: .75rem; padding-bottom: .75rem; }
+    .landing-page .glass-nav > div { padding-left: 16px; padding-right: 16px; }
+    .landing-page .glass-nav h1 { display: block !important; }   /* show the BLOOM wordmark next to the logo */
+
+    /* Hero: lighter purple word for contrast on the photo, stacked full-width buttons */
+    .landing-page .hero-section { padding: 56px 0 48px; min-height: 78svh; }
+    .landing-page .hero-section > div { padding-left: 20px; padding-right: 20px; }
+    .landing-page .hero-section h2 { font-size: clamp(2.3rem, 12vw, 3rem); line-height: .95; margin-bottom: 1rem; }
+    .landing-page .hero-section h2 span { color: #c9c8ff !important; }
+    .landing-page .hero-section p { font-size: 1rem; margin-bottom: 1.75rem; }
+    .landing-page .hero-section .flex.flex-wrap { flex-direction: column; align-items: stretch; gap: 12px; }
+    .landing-page .hero-section .flex.flex-wrap > * { text-align: center; padding: 14px 24px !important; }
+
+    /* Section spacing + headings sized for a phone */
+    .landing-page .py-32 { padding-top: 3.5rem; padding-bottom: 3.5rem; }
+    .landing-page .px-6 { padding-left: 20px; padding-right: 20px; }
+    .landing-page h2.text-5xl { font-size: 1.9rem !important; line-height: 1.1; }
+    .landing-page .mb-20 { margin-bottom: 2.25rem; }
+    .landing-page .mb-24 { margin-bottom: 2.5rem; }
+    .landing-page .gap-16 { gap: 2.5rem; }
+    .landing-page .gap-10 { gap: 2rem; }
+    .landing-page p.text-lg { font-size: 1rem; }
+    .landing-page .feature-icon { width: 64px; height: 64px; font-size: 1.5rem; margin-bottom: 16px; }
+    .landing-page .rounded-\[40px\].p-14 { padding: 1.75rem 1.25rem; border-radius: 28px; }
+
+    /* Featured products: compact cards (they sit in a swipeable row, see the tablet block above) */
+    .landing-page #featured-products .product-card { border-radius: 20px; }
+    .landing-page #featured-products .product-card:hover { transform: none; }
+    .landing-page #featured-products .product-img { height: 150px; }
+    .landing-page #featured-products .p-8 { padding: 12px; }
+    .landing-page #featured-products h3 { font-size: .95rem; margin-bottom: .5rem; }
+    /* price on its own line, stock label underneath (side by side they wrapped awkwardly) */
+    .landing-page #featured-products .flex.justify-between.items-center { flex-direction: column; align-items: flex-start; gap: 2px; }
+    .landing-page #featured-products .text-2xl { font-size: 1.25rem; }
+    .landing-page #featured-products .flex.justify-between.items-start { flex-direction: column; align-items: flex-start; gap: 6px; }
+
+    /* FAQ */
+    .landing-page .faq-item { border-radius: 18px; }
+    .landing-page .faq-item summary { padding: 16px 18px; gap: 12px; }
+    .landing-page .faq-item p { padding-left: 18px; padding-right: 18px; }
+
+    /* CTA + footer */
+    .landing-page .bg-\[\#7B79F2\] h2 { font-size: 1.9rem !important; }
+    .landing-page .bg-\[\#7B79F2\] a[href*="register"] { display: block; padding: 16px 24px; }
+    .landing-page footer { padding-top: 3rem; padding-bottom: 3rem; }
+    .landing-page footer .flex.gap-8 { flex-wrap: wrap; justify-content: center; gap: 12px 20px; }
+    .landing-page footer p { text-align: center; line-height: 1.8; }
+
+    /* Download pop-up: comfortable on small screens */
+    .landing-page #download-modal .rounded-\[40px\] { border-radius: 28px; }
+}

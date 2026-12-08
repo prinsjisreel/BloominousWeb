@@ -41,6 +41,16 @@ $isLoggedIn = $user_id !== null;
     <script src="../assets/script/guest_gate.js"></script>
     <!-- Shared Firestore cart service (same data contract as BloominousApp) -->
     <script src="../assets/script/bloom_cart.js"></script>
+    <?php if ($isLoggedIn): ?>
+    <!-- Restriction notice + "Appeal this restriction" link (same as BloominousApp
+         and checkout). Draws into #restrictionNotice. Shopping stays open; the
+         server is what blocks ordering, so nothing is greyed out here. -->
+    <script>
+        window.BLOOM_APPEAL_AUTO = true;
+        window.BLOOM_APPEAL_CONFIG = { mount: '#restrictionNotice', lockSelectors: [] };
+    </script>
+    <script src="../assets/script/restriction_appeal.js"></script>
+    <?php endif; ?>
     <script>
         // SAFETY NET: this page calls three helpers that live in guest_gate.js
         // (bloomConsumeLoginIntent, bloomRequireLogin, bloomShowToast). If that
@@ -192,7 +202,41 @@ $isLoggedIn = $user_id !== null;
             .pp-row { grid-template-columns: 1fr; gap: 8px; }
             .pp-row-label { padding-top: 0; }
         }
+
+        /* ---------- Cart drawer (opens from the nav cart icon) ---------- */
+        .cart-overlay { position: fixed; inset: 0; background: rgba(17,24,39,0.45); z-index: 90; opacity: 0; pointer-events: none; transition: opacity .25s; }
+        .cart-overlay.open { opacity: 1; pointer-events: auto; }
+        .cart-drawer { position: fixed; top: 0; right: 0; height: 100%; width: 400px; max-width: 100%; background: #fff; z-index: 91; display: flex; flex-direction: column; transform: translateX(100%); transition: transform .3s ease; box-shadow: -10px 0 40px rgba(0,0,0,0.12); font-family: 'Poppins', sans-serif; }
+        .cart-drawer.open { transform: translateX(0); }
+        .cart-drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 22px; border-bottom: 1px solid #f1ede4; }
+        .cart-drawer-head h3 { margin: 0; font-size: 1.05rem; font-weight: 800; color: #1f2937; text-transform: uppercase; letter-spacing: .04em; }
+        .cart-close { width: 36px; height: 36px; border-radius: 10px; border: none; background: #fcf9f2; color: #9ca3af; cursor: pointer; }
+        .cart-close:hover { color: #f97316; }
+        .cart-body { flex: 1; overflow-y: auto; padding: 8px 22px; }
+        .cart-row { display: flex; gap: 12px; align-items: center; padding: 14px 0; border-bottom: 1px dashed #f3e8d6; }
+        .cart-row:last-child { border-bottom: none; }
+        .cart-row img { width: 64px; height: 64px; border-radius: 12px; object-fit: cover; background: #f3efe8; border: 1px solid #f1ede4; flex-shrink: 0; }
+        .cart-row-name { font-size: .85rem; font-weight: 700; color: #1f2937; word-break: break-word; }
+        .cart-row-price { font-size: .65rem; font-weight: 700; color: #9ca3af; text-transform: uppercase; letter-spacing: .08em; margin-top: 2px; }
+        .cart-qty { display: inline-flex; align-items: center; margin-top: 8px; background: #fffdf8; border: 1px solid #f3e8d6; border-radius: 10px; overflow: hidden; }
+        .cart-qty button { width: 30px; height: 30px; border: none; background: transparent; color: #f97316; cursor: pointer; font-size: .7rem; }
+        .cart-qty button:hover:not(:disabled) { background: #f97316; color: #fff; }
+        .cart-qty button:disabled { opacity: .4; cursor: wait; }
+        .cart-qty span { min-width: 30px; text-align: center; font-size: .72rem; font-weight: 800; color: #1f2937; }
+        .cart-row-total { font-weight: 800; color: #1f2937; font-size: .9rem; white-space: nowrap; }
+        .cart-remove { background: none; border: none; color: #d1d5db; cursor: pointer; font-size: .8rem; margin-top: 8px; display: block; margin-left: auto; }
+        .cart-remove:hover { color: #ef4444; }
+        .cart-empty { text-align: center; padding: 70px 10px; color: #9ca3af; font-weight: 600; font-size: .85rem; }
+        .cart-empty i { font-size: 2.6rem; color: #fed7aa; margin-bottom: 14px; display: block; }
+        .cart-foot { padding: 18px 22px 22px; border-top: 1px solid #f1ede4; background: #fffdf8; }
+        .cart-subtotal { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; font-weight: 800; color: #1f2937; }
+        .cart-subtotal .amt { color: #f97316; font-size: 1.3rem; }
+        .cart-checkout-btn { width: 100%; padding: 15px; border: none; border-radius: 14px; background: #f97316; color: #fff; font-weight: 800; text-transform: uppercase; letter-spacing: .12em; font-size: .78rem; cursor: pointer; box-shadow: 0 8px 20px rgba(249,115,22,.2); transition: .2s; }
+        .cart-checkout-btn:hover { background: #ea580c; }
+        .cart-checkout-btn:disabled { background: #d1d5db; box-shadow: none; cursor: not-allowed; }
     </style>
+    <!-- Responsive layer for phones/tablets (customer pages) -->
+    <link rel="stylesheet" href="../assets/css/bloom-responsive-customer.css?v=<?php echo @filemtime(__DIR__ . '/../assets/css/bloom-responsive-customer.css') ?: 1; ?>">
 </head>
 <body>
 
@@ -231,7 +275,28 @@ $isLoggedIn = $user_id !== null;
     </div>
 </nav>
 
-<!-- HARDENED FRAUD INTERCEPTOR DYNAMIC WARNING BANNER -->
+<!-- CART DRAWER: shows what is saved in carts/{uid} (same cart as the app) -->
+<div class="cart-overlay" id="cartOverlay" onclick="closeCart()"></div>
+<aside class="cart-drawer" id="cartDrawer" aria-hidden="true" aria-label="Your cart">
+    <div class="cart-drawer-head">
+        <h3><i class="fa-solid fa-shopping-cart" style="color:#f97316;margin-right:8px;"></i>Your Cart</h3>
+        <button type="button" class="cart-close" onclick="closeCart()" aria-label="Close cart"><i class="fa-solid fa-xmark"></i></button>
+    </div>
+    <div class="cart-body" id="cartBody"></div>
+    <div class="cart-foot">
+        <div class="cart-subtotal"><span>Subtotal</span><span class="amt" id="cartSubtotal">&#8369;0.00</span></div>
+        <button type="button" class="cart-checkout-btn" id="cartCheckoutBtn" onclick="goToCheckout()">Proceed to Checkout</button>
+    </div>
+</aside>
+
+<!-- Account restriction card + appeal link (drawn by restriction_appeal.js) -->
+<div class="max-w-7xl mx-auto mt-6 px-4">
+    <div id="restrictionNotice"></div>
+</div>
+
+<!-- HARDENED FRAUD INTERCEPTOR DYNAMIC WARNING BANNER
+     (now only for one-off messages, e.g. a blocked account; a restriction
+     uses the card above, which carries the appeal link) -->
 <div id="shopFraudNoticeContainer" class="hidden max-w-7xl mx-auto mt-6 px-4">
     <div class="w-full bg-red-50 border border-red-200 text-red-800 p-5 rounded-3xl flex items-center gap-4 shadow-sm">
         <div class="w-10 h-10 bg-red-100 rounded-full flex items-center justify-center text-red-600 flex-shrink-0 text-lg">
@@ -263,6 +328,13 @@ $isLoggedIn = $user_id !== null;
         <div>
             <h2 class="text-3xl font-black text-gray-800 uppercase tracking-tight">Fresh Collection</h2>
             <p class="text-gray-400 text-sm">Hand-picked flowers delivered to your doorstep.</p>
+            <!-- Location is only requested when this button is tapped (never on page load) -->
+            <div class="mt-3 flex items-center gap-3 flex-wrap">
+                <button type="button" id="useLocationBtn" onclick="requestUserLocation()" class="px-4 py-2 rounded-full bg-orange-50 text-orange-500 border border-orange-200 text-[11px] font-black uppercase tracking-widest hover:bg-orange-100 transition-all">
+                    <i class="fa-solid fa-location-crosshairs"></i> Show distance to branches
+                </button>
+                <span id="locationStatus" class="text-[11px] font-semibold text-gray-400"></span>
+            </div>
         </div>
         <!-- Built from the categories that actually exist in inventory -->
         <div class="flex gap-3 flex-wrap" id="categoryChips">
@@ -434,17 +506,66 @@ $isLoggedIn = $user_id !== null;
     }
 
     // ------------------------------------------------------------------
-    // GEOLOCATION: when it arrives later, redraw so distances appear
+    // GEOLOCATION: asked ONLY when the customer taps "Show distance to branches"
     // ------------------------------------------------------------------
-    if (navigator.geolocation) {
+    // Why not on page load? Browsers (especially Chrome on phones) may block or
+    // auto-deny a location popup the customer didn't ask for. A tap is a clear
+    // "yes, I want this", so the popup shows reliably and customers understand why.
+    function setLocationStatus(message, isError) {
+        const el = document.getElementById('locationStatus');
+        if (!el) return;
+        el.textContent = message;
+        el.className = 'text-[11px] font-semibold ' + (isError ? 'text-red-400' : 'text-gray-400');
+    }
+
+    function requestUserLocation() {
+        const btn = document.getElementById('useLocationBtn');
+
+        // Very old browsers may not have location support at all.
+        if (!navigator.geolocation) {
+            setLocationStatus('Your browser does not support location.', true);
+            return;
+        }
+
+        // Stop double taps while we wait for the popup / GPS (no loading text).
+        if (btn) btn.disabled = true;
+        setLocationStatus('', false);
+
         navigator.geolocation.getCurrentPosition(pos => {
+            // SUCCESS: remember the coordinates, then redraw so distances appear.
             userLat = pos.coords.latitude;
             userLng = pos.coords.longitude;
             if (productList.length) renderGrid();
             if (profileState) renderProductProfile();
+
+            // Location is known now, so the button is not needed any more: hide it.
+            if (btn) {
+                btn.disabled = false;
+                btn.classList.add('hidden');
+            }
+            setLocationStatus('', false); // distances just appear on the cards
         }, err => {
+            // FAILURE: the shop keeps working, just without distances.
             console.warn("Geolocation failed or denied:", err);
-        }, { timeout: 5000 });
+            if (btn) {
+                btn.disabled = false;
+                btn.classList.remove('hidden');
+            }
+            const messages = {
+                1: 'Location is blocked. Tap the lock icon beside the address bar, choose Permissions, then allow Location.',
+                2: 'We could not detect your location right now.',
+                3: 'Location took too long. Please try again.'
+            };
+            setLocationStatus(messages[err.code] || 'Could not get your location.', true);
+        }, { timeout: 10000, maximumAge: 60000 });
+    }
+
+    // If the customer ALREADY allowed location for this site before, the browser
+    // won't show a popup, so it is safe to fetch quietly. Anyone else must tap the button.
+    if (navigator.permissions && navigator.permissions.query) {
+        navigator.permissions.query({ name: 'geolocation' }).then(result => {
+            if (result.state === 'granted') requestUserLocation();
+        }).catch(() => { /* permissions API unsupported: the button still works */ });
     }
 
     // ------------------------------------------------------------------
@@ -574,7 +695,8 @@ $isLoggedIn = $user_id !== null;
     // CATEGORY CHIPS (built from real inventory categories)
     // ------------------------------------------------------------------
     function renderCategoryChips() {
-        const categories = ['All', ...new Set(productList.map(p => p.category || 'Flower'))];
+        // 'Bundle' is always offered (even before the first bundle product exists), the rest come from real inventory.
+        const categories = ['All', ...new Set([...productList.map(p => p.category || 'Flower'), 'Bundle'])];
         if (!categories.includes(activeCategory)) activeCategory = 'All';
         document.getElementById('categoryChips').innerHTML = categories.map(c => `
             <button class="cat-chip ${c === activeCategory ? 'active' : ''}" onclick="setCategory('${escapeHtml(c).replace(/&#39;/g, "\\'")}')">${escapeHtml(c)}</button>
@@ -1099,14 +1221,103 @@ $isLoggedIn = $user_id !== null;
         // Guests always see 0.
         const count = isLoggedIn ? BloomCart.count(cartItems) : 0;
         document.getElementById('cart-count').innerText = count;
+        renderCartDrawer();
     }
 
+    // ---- Cart drawer ---------------------------------------------------
+    // (var + function declarations on purpose: updateCartUI() is first called near the top of
+    // the script, before this section runs, and `const` would not exist yet at that moment.)
+    var cartBusy = new Set(); // product ids whose +/- is saving right now
+    function cartPeso(n) {
+        return '\u20B1' + Number(n || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    // Draws the list from cartItems, the live copy of carts/{uid}.items,
+    // so it also updates when the cart changes from the app or another tab.
+    function renderCartDrawer() {
+        const body = document.getElementById('cartBody');
+        if (!body) return;
+        if (!cartBusy) cartBusy = new Set();
+        const items = Object.values(isLoggedIn ? cartItems : {});
+
+        document.getElementById('cartSubtotal').innerText = cartPeso(BloomCart.total(cartItems));
+        document.getElementById('cartCheckoutBtn').disabled = items.length === 0;
+
+        if (items.length === 0) {
+            body.innerHTML = '<div class="cart-empty"><i class="fa-solid fa-basket-shopping"></i>Your cart is empty.<br>Add some flowers to get started.</div>';
+            return;
+        }
+
+        items.sort((a, b) => String(a.name).toLowerCase().localeCompare(String(b.name).toLowerCase()));
+        body.innerHTML = items.map(it => {
+            const id = escapeHtml(it.id);
+            const busy = cartBusy.has(it.id) ? 'disabled' : '';
+            return `
+            <div class="cart-row">
+                <img src="${escapeHtml(it.image || PLACEHOLDER_IMG)}" alt="" onerror="this.onerror=null;this.src=PLACEHOLDER_IMG">
+                <div style="flex:1;min-width:0;">
+                    <div class="cart-row-name">${escapeHtml(it.name)}</div>
+                    <div class="cart-row-price">${cartPeso(it.price)} each</div>
+                    <div class="cart-qty">
+                        <button type="button" ${busy} onclick="changeCartQty('${id}', -1)" aria-label="Less"><i class="fa-solid fa-minus"></i></button>
+                        <span>${it.qty}</span>
+                        <button type="button" ${busy} onclick="changeCartQty('${id}', 1)" aria-label="More"><i class="fa-solid fa-plus"></i></button>
+                    </div>
+                </div>
+                <div style="text-align:right;">
+                    <div class="cart-row-total">${cartPeso(it.price * it.qty)}</div>
+                    <button type="button" class="cart-remove" onclick="removeCartItem('${id}')" title="Remove"><i class="fa-regular fa-trash-can"></i></button>
+                </div>
+            </div>`;
+        }).join('');
+    }
+
+    async function changeCartQty(id, delta) {
+        const item = cartItems[id];
+        if (!item || cartBusy.has(id)) return;
+        cartBusy.add(id);
+        renderCartDrawer();
+        try {
+            await BloomCart.setQty(id, item.qty + delta); // 0 or less removes it
+        } catch (err) {
+            window.bloomShowToast('Could not update your cart: ' + err.message);
+        } finally {
+            cartBusy.delete(id);
+            renderCartDrawer();
+        }
+    }
+
+    async function removeCartItem(id) {
+        try {
+            await BloomCart.remove(id);
+        } catch (err) {
+            window.bloomShowToast('Could not remove the item: ' + err.message);
+        }
+    }
+
+    function openCart() {
+        renderCartDrawer();
+        document.getElementById('cartOverlay').classList.add('open');
+        const d = document.getElementById('cartDrawer');
+        d.classList.add('open');
+        d.setAttribute('aria-hidden', 'false');
+    }
+
+    function closeCart() {
+        document.getElementById('cartOverlay').classList.remove('open');
+        const d = document.getElementById('cartDrawer');
+        d.classList.remove('open');
+        d.setAttribute('aria-hidden', 'true');
+    }
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') closeCart(); });
+
+    // The nav cart icon now OPENS the cart (checkout is the button inside it).
     function toggleCart() {
         if (!isLoggedIn) {
             window.bloomRequireLogin(null, 'Please log in to view your cart.');
             return;
         }
-        goToCheckout();
+        openCart();
     }
 
     // ------------------------------------------------------------------
@@ -1131,29 +1342,31 @@ $isLoggedIn = $user_id !== null;
 
         // --- LIVE ACCOUNT RESTRICTION LISTENER ---
         // Watches the customer's own doc in real time so a restriction placed
-        // by an admin (fraud_analytics.php) or triggered automatically shows
-        // up immediately, without needing a page reload. Guests skip this.
+        // by an admin (fraud_analytics.php), set automatically, or lifted after
+        // an approved appeal shows up immediately, without a page reload.
+        // The card itself (message + "Appeal this restriction" link) is drawn
+        // by restriction_appeal.js, which asks the server for the real status;
+        // this listener only tells it WHEN to look again. Guests skip this.
         if (isLoggedIn) {
             db.collection('customers').doc(userId).onSnapshot(doc => {
                 if (!doc.exists) return;
                 const c = doc.data();
-                const noticeContainer = document.getElementById('shopFraudNoticeContainer');
-                const noticeText = document.getElementById('shopFraudNoticeMessage');
-                if (!noticeContainer || !noticeText) return;
-
-                if (c.isRestricted === true) {
-                    let remainingDaysText = "for 30 days";
-                    if (c.restrictedUntil) {
-                        const targetExpiry = c.restrictedUntil.toDate();
-                        const dynamicDays = Math.ceil((targetExpiry - new Date()) / (1000 * 60 * 60 * 24));
-                        if (dynamicDays > 0) remainingDaysText = `for the next ${dynamicDays} days`;
-                    }
-                    noticeText.innerText = `Your account was restricted ${remainingDaysText}. A verification code will be required to place an order.`;
-                    noticeContainer.classList.remove('hidden');
-                } else {
-                    noticeContainer.classList.add('hidden');
+                const until = (c.restrictedUntil && typeof c.restrictedUntil.toDate === 'function')
+                    ? c.restrictedUntil.toDate() : null;
+                const restrictedNow = (c.isRestricted === true) && (!until || until.getTime() > Date.now());
+                if (window.BloomAppeal) {
+                    window.BloomAppeal.hint(restrictedNow, until);   // show/hide the card instantly
+                    window.BloomAppeal.refresh();                    // then confirm with the server
                 }
-            });
+            }, error => console.warn('Restriction listener error:', error));
+
+            // Start the notice explicitly (no guessing): it draws into
+            // #restrictionNotice when the server says this account is restricted.
+            if (window.BloomAppeal) {
+                window.BloomAppeal.init({ mount: '#restrictionNotice', lockSelectors: [] });
+            } else {
+                console.error('restriction_appeal.js did not load - check that assets/script/restriction_appeal.js exists on the server.');
+            }
         }
 
         // --- REVIEWS: loaded once, public read (guests see ratings too) ---

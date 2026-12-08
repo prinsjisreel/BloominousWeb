@@ -141,10 +141,29 @@ include 'templates/header.php';
             return;
         }
         currentUid = user.uid;
-        const doc = await db.collection('users').doc(user.uid).get();
-        currentUserData = doc.exists ? doc.data() : null;
+        currentUserData = await loadProfileData(user.uid);
         renderProfile(user, currentUserData);
     });
+
+    // The profile follows the `employees` collection for the NAME (firstName / middleName /
+    // lastName) when that profile has one; everything else (role, phone, birthday...) still
+    // comes from `users`. A blank name in `employees` never wipes the name from `users`.
+    async function loadProfileData(uid) {
+        const doc = await db.collection('users').doc(uid).get();
+        const data = doc.exists ? { ...doc.data() } : null;
+        try {
+            const emp = await db.collection('employees').doc(uid).get();
+            if (data && emp.exists) {
+                const e = emp.data();
+                ['firstName', 'middleName', 'lastName'].forEach(k => {
+                    if (e[k] && String(e[k]).trim() !== '') data[k] = e[k];
+                });
+            }
+        } catch (err) {
+            console.warn('Could not read employees profile (using users):', err);
+        }
+        return data;
+    }
 
     function renderProfile(user, data) {
         const role = data?.role || 'staff';
@@ -237,8 +256,18 @@ include 'templates/header.php';
                     sex: document.getElementById('editSex').value
                 }, { merge: true });
                 alert('Profile updated!');
-                const refreshed = await db.collection('users').doc(currentUid).get();
-                currentUserData = refreshed.data();
+                // Keep the `employees` profile in step so the name stays the same everywhere.
+                // Best-effort: only admins may write it, so a failure here is not an error.
+                try {
+                    await db.collection('employees').doc(currentUid).set({
+                        firstName: document.getElementById('editFirstName').value.trim(),
+                        middleName: document.getElementById('editMiddleName').value.trim(),
+                        lastName: document.getElementById('editLastName').value.trim()
+                    }, { merge: true });
+                } catch (err) {
+                    console.warn('employees profile not updated:', err);
+                }
+                currentUserData = await loadProfileData(currentUid);
                 renderProfile(user, currentUserData);
             } catch (e) {
                 alert('Error saving profile: ' + e.message);

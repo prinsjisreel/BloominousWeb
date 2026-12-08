@@ -172,7 +172,8 @@ include 'templates/header.php';
             if (statusVal && paymentStatus !== statusVal) return;
 
             const invoiceId = o.invoiceId || ('#' + o.id.slice(0, 10));
-            const channel = o.type === 'POS' ? 'Walk-In' : 'Online';
+            const isPos = String(o.type || '').toUpperCase() === 'POS';   // 'POS' (web) or 'pos' (older app orders)
+            const channel = isPos ? 'Walk-In' : 'Online';
             const customerName = o.customer_name || o.customerName || 'Walk-in Customer';
             const amount = parseFloat(o.total_price ?? o.total_amount ?? 0);
             const dateObj = o.createdAt || o.timestamp;
@@ -197,7 +198,7 @@ include 'templates/header.php';
             html += `
                 <tr class="${cancelled ? 'row-cancelled' : ''}">
                     <td class="font-bold text-gray-800">${invoiceId}</td>
-                    <td><span class="badge ${o.type === 'POS' ? 'badge-channel-pos' : 'badge-channel-web'}">${channel}</span></td>
+                    <td><span class="badge ${isPos ? 'badge-channel-pos' : 'badge-channel-web'}">${channel}</span></td>
                     <td>${customerName}</td>
                     <td class="text-gray-400 text-xs font-semibold">${dateStr}</td>
                     <td class="amount-cell font-black text-pink-600">₱${amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</td>

@@ -281,6 +281,23 @@ if (session_status() === PHP_SESSION_NONE) {
             border-top: 1px solid #f0f0f0;
         }
         .tos-modal-footer button { margin-top: 0; }
+    
+        /* Responsive: smaller padding on phones so the card + reCAPTCHA fit the screen */
+        @media (max-width: 480px) {
+            body { padding: 12px; align-items: center; justify-content: center; }
+            .register-card { padding: 30px 18px; border-radius: 28px; box-sizing: border-box; margin: 0 auto; }
+            .brand-name { font-size: 26px; letter-spacing: 3px; }
+            h2 { font-size: 26px; }
+            p.subtitle { font-size: 13px; margin-bottom: 24px; }
+            /* One field per row on phones: two columns left each box too narrow to read */
+            .form-grid { grid-template-columns: 1fr; gap: 0; }
+            .full-width { grid-column: auto; }
+            input, select { font-size: 16px; }   /* stops the phone zooming in on focus */
+        }
+        @media (max-width: 360px) {
+            body { padding: 6px; }
+            .register-card { padding: 24px 14px; }
+        }
     </style>
     <!-- Firebase Dependencies -->
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>

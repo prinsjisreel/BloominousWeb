@@ -47,6 +47,11 @@ require_once __DIR__ . '/templates/header.php';
     html[data-theme="dark"] .activity-content .border-red-200 { border-color: rgba(239, 68, 68, 0.35); }
     html[data-theme="dark"] .activity-content :is(.text-red-600, .text-red-800) { color: #fca5a5; }
 
+    /* Walk-in order cancelled (rose): light mode keeps the pale sticker, dark mode gets the same translucent tint */
+    html[data-theme="dark"] .activity-content .bg-rose-50 { background-color: rgba(244, 63, 94, 0.14); }
+    html[data-theme="dark"] .activity-content .border-rose-200 { border-color: rgba(244, 63, 94, 0.35); }
+    html[data-theme="dark"] .activity-content .text-rose-600 { color: #fda4af; }
+
     html[data-theme="dark"] .activity-content .bg-green-50 { background-color: rgba(34, 197, 94, 0.14); }
     html[data-theme="dark"] .activity-content .border-green-200 { border-color: rgba(34, 197, 94, 0.35); }
     html[data-theme="dark"] .activity-content .text-green-600 { color: #86efac; }
@@ -147,6 +152,7 @@ document.addEventListener('DOMContentLoaded', () => {
         lift_restriction: 'RESTRICTION LIFTED',
         ban_devices: 'DEVICE(S) BANNED',
         walkin_cancel_override: 'WALK-IN OVERRIDE USED',
+        walkin_order_cancelled: 'WALK-IN ORDER CANCELLED',
         create_employee_account: 'ACCOUNT CREATED',
         update_employee_role: 'ROLE/BRANCH CHANGED',
         order_status_change: 'ORDER STATUS CHANGE',
@@ -161,6 +167,7 @@ document.addEventListener('DOMContentLoaded', () => {
         lift_restriction: 'text-green-600 bg-green-50 border-green-200',
         ban_devices: 'text-slate-700 bg-slate-100 border-slate-200',
         walkin_cancel_override: 'text-purple-600 bg-purple-50 border-purple-200',
+        walkin_order_cancelled: 'text-rose-600 bg-rose-50 border-rose-200',
         create_employee_account: 'text-blue-600 bg-blue-50 border-blue-200',
         update_employee_role: 'text-amber-700 bg-amber-50 border-amber-200',
         order_status_change: 'text-gray-600 bg-gray-50 border-gray-200',
@@ -170,6 +177,11 @@ document.addEventListener('DOMContentLoaded', () => {
         inventory_stock_added: 'text-green-600 bg-green-50 border-green-200',
         inventory_item_archived: 'text-red-800 bg-red-50 border-red-200',
     };
+
+    // Reasons and notes are typed by staff, so they are escaped before going into the page.
+    function escHtml(v) {
+        return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
 
     let allDocs = [];
 
@@ -182,7 +194,8 @@ document.addEventListener('DOMContentLoaded', () => {
             return (data.actorEmail || '').toLowerCase().includes(q) ||
                    (data.targetUid || '').toLowerCase().includes(q) ||
                    (data.targetEmail || '').toLowerCase().includes(q) ||
-                   (data.action || '').toLowerCase().includes(q);
+                   (data.action || '').toLowerCase().includes(q) ||
+                   (data.details || '').toLowerCase().includes(q);
         });
 
         if (filtered.length === 0) {
@@ -207,7 +220,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     </div>
                     ${isSuperAdmin ? `<p class="text-sm font-bold text-gray-800 mb-1">By: ${data.actorEmail || 'unknown'} (${data.actorRole || 'unknown'})</p>` : ''}
                     <p class="text-xs text-gray-400 mb-1">Target: ${data.targetEmail || data.targetUid || 'unknown'}</p>
-                    ${data.details ? `<p class="text-xs text-gray-600 mt-2">${data.details}</p>` : ''}
+                    ${data.details ? `<p class="text-xs text-gray-600 mt-2">${escHtml(data.details)}</p>` : ''}
                 </div>
             `;
         });

@@ -511,11 +511,11 @@ include 'templates/header.php';
                 discountPercent: discountPercent,
                 discountAmount: discountAmount,
                 total_amount: total,
-                status: 'completed',
-                paymentStatus: 'Paid', // walk-in sales settle immediately at the register
+                status: 'pending', // a walk-in order starts at Pending and is moved along on the Orders page (Pending > Processing > Prepared > Confirmed)
+                paymentStatus: 'Pending', // becomes 'Paid' when the order is Confirmed on the Orders page
                 payment_method: selectedPaymentMethod,
                 orderType: orderType, // 'walkin' | 'bulk_event' — read back by checkValueSpike's baseline query
-                locked: true, // completed invoice — from now on only the Void module may touch it
+                locked: false, // locked only once the order is Confirmed (or Cancelled)
                 type: 'POS',
                 items: cart,
                 branchId: window.currentBranch, // SAVE BRANCH ID
@@ -540,14 +540,14 @@ include 'templates/header.php';
             // Push notification
             await db.collection('notifications').add({
                 title: 'New POS Sale',
-                message: `[${window.currentBranch}] Order #${orderId} completed for ₱${total.toLocaleString()}`,
+                message: `[${window.currentBranch}] Walk-in order #${orderId} placed (pending) for ₱${total.toLocaleString()}`,
                 type: 'sale',
                 branchId: window.currentBranch,
                 timestamp: firebase.firestore.FieldValue.serverTimestamp(),
                 read: false
             });
 
-            alert(`Transaction completed successfully! Invoice: ${invoiceId}`);
+            alert(`Order placed! It is now Pending on the Orders page (Walk-in). Invoice: ${invoiceId}`);
             document.getElementById('posCustomerName').value = '';
             document.getElementById('posRecipientName').value = '';
             document.getElementById('posPaymentMethod').value = 'Cash';

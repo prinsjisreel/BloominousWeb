@@ -9,6 +9,8 @@
     <style>
         html { scroll-behavior: smooth; }
     </style>
+    <!-- Responsive layer for phones/tablets (customer pages) -->
+    <link rel="stylesheet" href="../assets/css/bloom-responsive-customer.css?v=<?php echo @filemtime(__DIR__ . '/../assets/css/bloom-responsive-customer.css') ?: 1; ?>">
 </head>
 <body class="bg-[#eff0f5] font-sans">
 

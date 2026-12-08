@@ -80,6 +80,10 @@ include 'templates/header.php';
     /* Proof of Delivery capture modal (online order Confirm step) */
     #podCaptureOverlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 500; align-items: center; justify-content: center; padding: 20px; }
     #podCaptureOverlay.open { display: flex; }
+    /* Custom AR bouquet photo viewer: the whole photo, never cropped, on the same cream as the photo */
+    #bouquetPhotoOverlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 600; align-items: center; justify-content: center; padding: 20px; cursor: zoom-out; }
+    #bouquetPhotoOverlay.open { display: flex; }
+    #bouquetPhotoOverlay img { max-width: min(92vw, 720px); max-height: 88vh; object-fit: contain; background: #FFF7F5; border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,0.5); }
     #podCaptureModal { background: var(--surface, #fff); color: var(--text-main); border: 1px solid var(--border-color, transparent); border-radius: 30px; padding: 2.5rem; max-width: 480px; width: 100%; max-height: 90vh; overflow-y: auto; box-shadow: 0 30px 60px rgba(0,0,0,0.25); }
     #podCaptureModal h3 { font-family: 'Cormorant Garamond', serif; font-weight: 900; font-size: 1.6rem; margin: 0 0 0.5rem; color: var(--text-main); }
     #podCaptureModal p.pod-sub { color: var(--text-light); font-size: 0.8rem; font-weight: 600; margin-bottom: 1.5rem; }
@@ -96,6 +100,22 @@ include 'templates/header.php';
     .pod-actions button { flex: 1; padding: 16px; border-radius: 18px; font-weight: 800; border: none; cursor: pointer; }
     .pod-cancel { background: var(--surface-alt, #f5f5f5); color: var(--text-light); }
     .pod-confirm { background: var(--primary); color: #fff; }
+
+    /* Walk-in cancellation modal (reason + note are required before a sale can be voided) */
+    #cancelOrderOverlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 500; align-items: center; justify-content: center; padding: 20px; }
+    #cancelOrderOverlay.open { display: flex; }
+    #cancelOrderModal { background: var(--surface, #fff); color: var(--text-main); border: 1px solid var(--border-color, transparent); border-radius: 30px; padding: 2.5rem; max-width: 480px; width: 100%; max-height: 90vh; overflow-y: auto; box-shadow: 0 30px 60px rgba(0,0,0,0.25); }
+    #cancelOrderModal h3 { font-family: 'Cormorant Garamond', serif; font-weight: 900; font-size: 1.6rem; margin: 0 0 0.5rem; color: var(--text-main); }
+    #cancelOrderModal p.pod-sub { color: var(--text-light); font-size: 0.8rem; font-weight: 600; margin-bottom: 1.2rem; }
+    #cancelOrderSummary { background: var(--surface-alt, #fafafa); border: 1px solid var(--border-color, #f0f0f0); border-radius: 14px; padding: 12px 14px; font-size: 0.8rem; font-weight: 700; color: var(--text-main); margin-bottom: 1.1rem; }
+    #cancelOrderError { color: #f87171; font-size: 0.8rem; font-weight: 700; margin-bottom: 1rem; display: none; }
+    #cancelOrderModal select, #cancelOrderModal textarea { width: 100%; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--border-color, #f0f0f0); background: var(--surface-alt, #fafafa); color: var(--text-main); font-weight: 600; font-size: 0.88rem; outline: none; font-family: inherit; box-sizing: border-box; }
+    #cancelOrderModal textarea { min-height: 96px; resize: vertical; }
+    #cancelOrderModal select:focus, #cancelOrderModal textarea:focus { border-color: var(--primary); }
+    .cancel-note-count { text-align: right; font-size: 0.65rem; font-weight: 700; color: var(--text-light); margin-top: 4px; }
+    .cancel-confirm { background: #ef4444; color: #fff; }
+    .cancel-confirm:disabled { opacity: 0.6; cursor: not-allowed; }
+    .cancel-reason-line { display: block; margin-top: 4px; font-size: 0.66rem; font-weight: 700; color: var(--text-light); text-decoration: none; }
 
     /* Tailwind classes used in the markup, re-pointed at the theme (both modes) */
     .order-content .text-gray-800 { color: var(--text-main); }
@@ -237,6 +257,10 @@ include 'templates/header.php';
     </div>
 </main>
 
+<div id="bouquetPhotoOverlay" onclick="closeBouquetPhoto()">
+    <img id="bouquetPhotoImg" alt="Custom AR Bouquet">
+</div>
+
 <div id="podCaptureOverlay">
     <div id="podCaptureModal">
         <h3>Confirm Delivery</h3>
@@ -271,11 +295,46 @@ include 'templates/header.php';
     </div>
 </div>
 
+<!-- Walk-in cancellation: a reason is required, a note is optional (required when the reason is "Other") -->
+<div id="cancelOrderOverlay">
+    <div id="cancelOrderModal" role="dialog" aria-modal="true" aria-labelledby="cancelOrderTitle">
+        <h3 id="cancelOrderTitle">Cancel Walk-in Order</h3>
+        <p class="pod-sub">This voids the sale and locks it. The reason is saved on the order and shown in the Admin Activity Log.</p>
+        <div id="cancelOrderSummary"></div>
+        <div id="cancelOrderError"></div>
+
+        <div class="pod-field">
+            <label for="cancelReasonSelect">Reason for cancellation</label>
+            <select id="cancelReasonSelect" onchange="onCancelReasonChange()">
+                <option value="">Select a reason...</option>
+                <option value="customer_changed_mind">Customer changed their mind</option>
+                <option value="wrong_order">Wrong item / order encoded by mistake</option>
+                <option value="duplicate">Duplicate order</option>
+                <option value="out_of_stock">Item unavailable / out of stock</option>
+                <option value="payment_issue">Customer could not pay</option>
+                <option value="other">Other (note required)</option>
+            </select>
+        </div>
+
+        <div class="pod-field">
+            <label for="cancelNoteInput" id="cancelNoteLabel">Note (optional)</label>
+            <textarea id="cancelNoteInput" maxlength="300" placeholder="Add details about why this order is being cancelled" oninput="updateCancelNoteCount()"></textarea>
+            <div class="cancel-note-count"><span id="cancelNoteCount">0</span>/300</div>
+        </div>
+
+        <div class="pod-actions">
+            <button type="button" class="pod-cancel" onclick="closeCancelModal()">Keep Order</button>
+            <button type="button" class="cancel-confirm" id="cancelConfirmBtn" onclick="confirmCancelOrder()">Cancel Order</button>
+        </div>
+    </div>
+</div>
+
 <script>
     // Online (type 'WEB', or missing type — legacy web orders) vs Walk-in (type 'POS').
     // This single flag decides which status flow a row gets and which stat card
     // numbers get computed, so it is checked in exactly one place.
-    function isOnlineOrder(o) { return (o.type || 'WEB') !== 'POS'; }
+    // Case-insensitive on purpose: the mobile app once wrote 'pos' (lowercase) and those orders must still land in Walk-in.
+    function isOnlineOrder(o) { return String(o.type || 'WEB').toUpperCase() !== 'POS'; }
 
     // The ORDERED list of stages per channel. Position in the array = the step number.
     // The "next" button always moves exactly one position forward, never more.
@@ -363,7 +422,7 @@ include 'templates/header.php';
     }
 
     // Builds the HTML for the "Fulfillment Step" cell of one order row.
-    function buildStatusCell(orderId, status, online) {
+    function buildStatusCell(orderId, status, online, data) {
         const flow = online ? STATUS_FLOW.online : STATUS_FLOW.walkin;
         const slug = status.replace(/\s+/g, '-');
         const reachedIndex = flow.indexOf(status); // -1 for cancelled
@@ -390,13 +449,16 @@ include 'templates/header.php';
         if (!online && status !== 'confirmed' && status !== 'cancelled') {
             actions += `
                 <button type="button" class="btn-cancel-order"
-                        onclick="cancelWalkinOrder('${orderId}', '${status}', this)">
+                        onclick="cancelWalkinOrder('${orderId}', '${status}')">
                     <i class="fa-solid fa-ban"></i> Cancel
                 </button>`;
         }
 
         if (!actions) {
-            actions = `<span class="status-done-note">${status === 'cancelled' ? 'Order voided — no further steps.' : 'Completed — no further steps.'}</span>`;
+            const reasonLine = (status === 'cancelled' && data && data.cancelReason)
+                ? `<span class="cancel-reason-line">Reason: ${escHtml(CANCEL_REASONS[data.cancelReason] || data.cancelReason)}${data.cancelNote ? ' — ' + escHtml(data.cancelNote) : ''}</span>`
+                : '';
+            actions = `<span class="status-done-note">${status === 'cancelled' ? 'Order voided — no further steps.' : 'Completed — no further steps.'}</span>${reasonLine}`;
         }
 
         return `
@@ -433,13 +495,19 @@ include 'templates/header.php';
             const online = isOnlineOrder(data);
             const status = normalizeStatus(data.status, online);
 
-            const amount = parseFloat(data.total_price || data.total_amount || 0);
+            const amount = parseFloat(data.total_price || data.total_amount || data.totalAmount || 0);
             if (status === 'pending') pendingCount++;
             if (status === 'confirmed') salesTotal += amount;
 
             const dateObj = data.createdAt || data.timestamp;
             const date = dateObj ? dateObj.toDate().toLocaleDateString() : 'N/A';
-            const itemsSummary = (data.items || []).map(i => `${i.name} (${i.qty})`).join(', ');
+            // The web writes items[].qty, the mobile app writes items[].quantity: accept both.
+            const itemsSummary = (data.items || []).map(i => `${i.name} (${i.qty ?? i.quantity ?? 1})`).join(', ');
+            // Custom AR bouquet: a small photo so staff can see what to make. Click opens it full size.
+            const bouquetPhoto = (data.isCustomBouquet && data.bouquet && /^https:\/\//i.test(data.bouquet.imageUrl || '')) ? data.bouquet.imageUrl : '';
+            const bouquetThumb = bouquetPhoto
+                ? `<img src="${bouquetPhoto}" alt="Custom AR Bouquet" title="Custom AR Bouquet: click to enlarge" onclick="openBouquetPhoto(this.src)" style="width:46px;height:46px;object-fit:contain;background:#FFF7F5;border-radius:12px;cursor:pointer;margin-right:10px;vertical-align:middle;">`
+                : '';
             const uid = data.user_id || '';
             const customerName = data.customer_name || userMap[uid] || 'Walk-in Customer';
             const avatarInitial = customerName.charAt(0).toUpperCase();
@@ -452,10 +520,10 @@ include 'templates/header.php';
                         <span class="font-bold text-gray-800">${customerName}</span>
                     </div>
                 </td>
-                <td class="max-w-[250px] text-xs font-semibold text-gray-400 truncate">${itemsSummary}</td>
+                <td class="max-w-[250px] text-xs font-semibold text-gray-400 truncate">${bouquetThumb}${data.isCustomBouquet ? '<b style="color:#d9708a;">Custom AR Bouquet</b> · ' : ''}${itemsSummary}</td>
                 <td class="font-black text-pink-600">₱${amount.toLocaleString(undefined, {minimumFractionDigits:2})}</td>
                 <td class="text-gray-400 font-semibold text-xs">${date}</td>
-                <td>${buildStatusCell(data.id, status, online)}</td>
+                <td>${buildStatusCell(data.id, status, online, data)}</td>
             </tr>`;
         });
 
@@ -470,7 +538,10 @@ include 'templates/header.php';
     // It re-reads the order inside a transaction and only writes if the order is
     // still at `expectedFrom`. That's what makes skipping impossible: if someone else
     // (or another tab) already moved it, this refuses instead of jumping ahead.
-    async function runGuardedTransition(orderId, expectedFrom, online, updateData) {
+    // `extraWrite` (optional) is a function(tx) that adds one more write to the SAME transaction.
+    // The employee void record uses it, so a cancellation and its voidRefunds record can only
+    // succeed or fail together (the Firestore rules require both).
+    async function runGuardedTransition(orderId, expectedFrom, online, updateData, auditOverride, extraWrite) {
         // Finalized invoices can't be edited directly — only the Void module may touch them
         if (typeof window.blockIfLocked === 'function' && await window.blockIfLocked(orderId)) {
             return false;
@@ -487,6 +558,7 @@ include 'templates/header.php';
                 throw new Error(`This order is already "${STATUS_LABELS[current]}". The list has refreshed — please check it again.`);
             }
             tx.update(orderRef, updateData);
+            if (typeof extraWrite === 'function') extraWrite(tx);
         });
 
         // Accountability record — same action name/shape the Flutter app writes
@@ -497,10 +569,12 @@ include 'templates/header.php';
                 actorUid: firebase.auth().currentUser ? firebase.auth().currentUser.uid : null,
                 actorEmail: window.currentUserEmail || null,
                 actorRole: window.currentUserRole || null,
-                action: 'order_status_change',
+                action: auditOverride ? auditOverride.action : 'order_status_change',
                 targetUid: orderId,
                 targetEmail: null,
-                details: `Order status changed to "${STATUS_LABELS[updateData.status] || updateData.status}".`,
+                details: auditOverride ? auditOverride.details : `Order status changed to "${STATUS_LABELS[updateData.status] || updateData.status}".`,
+                // Extra structured fields only when a caller supplies them (e.g. cancellation reason / note)
+                ...(auditOverride && auditOverride.extra ? auditOverride.extra : {}),
                 timestamp: firebase.firestore.FieldValue.serverTimestamp()
             });
         } catch (auditError) {
@@ -530,9 +604,40 @@ include 'templates/header.php';
             status: next,
             updated_at: firebase.firestore.FieldValue.serverTimestamp()
         };
+        // Releasing an online order for delivery ("In Transit"): record WHO did it, so the
+        // rider app can show the staff member before the rider claims the order. Any old
+        // claim is cleared (a re-released order goes back to the rider pool).
+        if (online && next === 'in transit') {
+            const fv = firebase.firestore.FieldValue;
+            const me = firebase.auth().currentUser;
+            updateData.releasedByUid = me ? me.uid : null;
+            // Real NAME of the staff member: from their employees/users profile, never the e-mail.
+            let relName = '';
+            try {
+                for (const col of ['employees', 'users']) { // employees = the name the profile follows
+                    if (relName || !me) continue;
+                    const d = await db.collection(col).doc(me.uid).get();
+                    if (d.exists) {
+                        const x = d.data();
+                        relName = [x.firstName, x.middleName, x.lastName].filter(Boolean).join(' ').trim()
+                            || x.fullName || x.name || x.displayName || '';
+                    }
+                }
+            } catch (e) { /* use the session name below */ }
+            if (!relName) relName = window.currentUserName || 'Staff';
+            if (relName.indexOf('@') !== -1) relName = relName.split('@')[0];
+            updateData.releasedByName = relName;
+            updateData.releasedByRole = window.currentUserRole || '';
+            updateData.releasedAt = fv.serverTimestamp();
+            updateData.claimedByUid = fv.delete();
+            updateData.claimedByName = fv.delete();
+            updateData.claimedAt = fv.delete();
+        }
         if (!online && next === 'confirmed') {
             // Walk-in sale completed at the counter = paid (same rule as order_details.php).
             updateData.paymentStatus = 'Paid';
+            // Confirmed = finished invoice: freeze it (same "touch move" the app and the old POS checkout used).
+            updateData.locked = true;
         }
 
         try {
@@ -548,30 +653,162 @@ include 'templates/header.php';
         }
     }
 
+    // ---------- Walk-in cancellation (reason + note) ----------
     // Walk-in only. Cancelling = a voided sale. No money moves — this business does
     // not refund a cancelled/voided item, it just stops the sale.
-    async function cancelWalkinOrder(orderId, fromStatus, btn) {
-        if (!confirm('Cancel this walk-in order? It will be marked Voided and locked.')) return;
+    // Flow: the row's Cancel button -> cancelWalkinOrder() opens the modal ->
+    //       confirmCancelOrder() validates the reason -> runGuardedTransition() writes
+    //       the order (status + reason + note) and one entry in admin_actions.
+    const CANCEL_REASONS = {
+        customer_changed_mind: 'Customer changed their mind',
+        wrong_order: 'Wrong item / order encoded by mistake',
+        duplicate: 'Duplicate order',
+        out_of_stock: 'Item unavailable / out of stock',
+        payment_issue: 'Customer could not pay',
+        other: 'Other'
+    };
+    let cancelTarget = null; // { orderId, fromStatus }
 
-        const originalHtml = btn.innerHTML;
+    // Order data can contain text typed by customers/staff, so anything placed in HTML goes through this.
+    function escHtml(v) {
+        return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function showCancelError(msg) {
+        const el = document.getElementById('cancelOrderError');
+        el.textContent = msg || '';
+        el.style.display = msg ? 'block' : 'none';
+    }
+
+    function updateCancelNoteCount() {
+        document.getElementById('cancelNoteCount').textContent = document.getElementById('cancelNoteInput').value.length;
+    }
+
+    // "Other" makes the note mandatory, so the label and the placeholder change with it.
+    function onCancelReasonChange() {
+        const isOther = document.getElementById('cancelReasonSelect').value === 'other';
+        document.getElementById('cancelNoteLabel').textContent = isOther ? 'Note (required)' : 'Note (optional)';
+        showCancelError('');
+    }
+
+    // Called by the row's Cancel button. Only opens the modal; nothing is written yet.
+    function cancelWalkinOrder(orderId, fromStatus) {
+        cancelTarget = { orderId, fromStatus };
+        const order = allOrders.find(o => o.id === orderId) || {};
+        const amount = parseFloat(order.total_price || order.total_amount || order.totalAmount || 0);
+        document.getElementById('cancelOrderSummary').innerHTML =
+            `${escHtml(order.customer_name || 'Walk-in Customer')} · ₱${amount.toLocaleString(undefined, {minimumFractionDigits: 2})}` +
+            `<br><span style="font-weight:600;color:var(--text-light);font-size:0.72rem;">Order #${escHtml(orderId.slice(-6).toUpperCase())}</span>`;
+        document.getElementById('cancelReasonSelect').value = '';
+        document.getElementById('cancelNoteInput').value = '';
+        updateCancelNoteCount();
+        onCancelReasonChange();
+        document.getElementById('cancelConfirmBtn').disabled = false;
+        document.getElementById('cancelOrderOverlay').classList.add('open');
+    }
+
+    function closeCancelModal() {
+        document.getElementById('cancelOrderOverlay').classList.remove('open');
+        cancelTarget = null;
+    }
+
+    async function confirmCancelOrder() {
+        if (!cancelTarget) return;
+        const reasonKey = document.getElementById('cancelReasonSelect').value;
+        const note = document.getElementById('cancelNoteInput').value.trim();
+
+        if (!reasonKey) { showCancelError('Please choose a reason for the cancellation.'); return; }
+        if (reasonKey === 'other' && note.length < 3) { showCancelError('Please write a short note explaining why this order is cancelled.'); return; }
+
+        const { orderId, fromStatus } = cancelTarget;
+        const order = allOrders.find(o => o.id === orderId) || {};
+        const amount = parseFloat(order.total_price || order.total_amount || order.totalAmount || 0);
+        const reasonLabel = CANCEL_REASONS[reasonKey] || reasonKey;
+        const user = firebase.auth().currentUser;
+
+        const btn = document.getElementById('cancelConfirmBtn');
         btn.disabled = true;
-        btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i>';
+        showCancelError('');
+
+        // ---- EMPLOYEE VOID GUARD (admins are not limited) ----
+        // Stage 4: a paused employee cannot cancel. Stage 3: after the severe void count an
+        // admin must approve. Every employee cancel also writes a voidRefunds record.
+        const guardOn = !!(window.VoidGuard && window.VoidGuard.isEmployee());
+        let pre = null;
+        let approvedBy = null;
+        if (guardOn) {
+            try {
+                pre = await window.VoidGuard.precheck();
+                if (pre.paused) {
+                    closeCancelModal();
+                    await window.VoidGuard.showPaused(pre);
+                    btn.disabled = false;
+                    return;
+                }
+                if (pre.needsApproval) {
+                    approvedBy = await window.VoidGuard.askApproval(pre, {
+                        orderId: orderId,
+                        reason: reasonLabel + (note ? ' - ' + note : ''),
+                        amount: amount,
+                        customerName: order.customer_name || 'Walk-in Customer'
+                    });
+                    if (!approvedBy) {
+                        showCancelError('Waiting for an admin to approve this cancellation. The order stays open. Tap Cancel again later to check.');
+                        btn.disabled = false;
+                        return;
+                    }
+                }
+            } catch (e) {
+                showCancelError('Could not check your cancellation limit: ' + e.message);
+                btn.disabled = false;
+                return;
+            }
+        } else if (window.VoidGuard === undefined && String(window.currentUserRole || '') !== 'admin' && String(window.currentUserRole || '') !== 'super-admin') {
+            showCancelError('The cancellation safety check did not load. Please refresh the page.');
+            btn.disabled = false;
+            return;
+        }
 
         try {
-            await runGuardedTransition(orderId, fromStatus, false, {
+            const done = await runGuardedTransition(orderId, fromStatus, false, {
                 status: 'cancelled',
                 paymentStatus: 'Voided',
                 locked: true,
                 // The mobile app counts today's walk-in cancellations by this field,
                 // so web cancellations now count toward the same daily limit.
                 cancelledAt: firebase.firestore.FieldValue.serverTimestamp(),
+                // Why it was cancelled, and by whom (shown on the order row)
+                cancelReason: reasonKey,
+                cancelNote: note,
+                cancelledBy: user ? user.uid : null,
+                ...(approvedBy ? { cancelApprovedBy: approvedBy } : {}),
                 updated_at: firebase.firestore.FieldValue.serverTimestamp()
-            });
+            }, {
+                action: 'walkin_order_cancelled',
+                details: `Walk-in order #${orderId.slice(-6).toUpperCase()} (${order.customer_name || 'Walk-in Customer'}, ₱${amount.toFixed(2)}) cancelled. Reason: ${reasonLabel}.` + (note ? ` Note: ${note}` : ''),
+                extra: { reason: reasonKey, note: note, orderId: orderId, ...(approvedBy ? { approvedBy: approvedBy } : {}) }
+            }, guardOn ? (tx) => tx.set(
+                window.VoidGuard.recordRef(orderId),
+                window.VoidGuard.recordData(pre, { orderId: orderId, reason: reasonKey, amount: amount, approvedByEmail: approvedBy })
+            ) : null);
+            // false = the invoice is locked and the guard refused it (it already told the user why)
+            if (done === false) { btn.disabled = false; return; }
+            closeCancelModal();
+
+            // Stages 2-4: flag, notify admins, maybe open a super-admin review.
+            if (guardOn && pre) {
+                try {
+                    const out = await window.VoidGuard.afterCancel(pre, { orderId: orderId, reasonLabel: reasonLabel, approvedByEmail: approvedBy });
+                    if (out && out.level) {
+                        window.VoidGuard.notice('Heads-up: this is cancellation #' + out.count + ' in ' + pre.cfg.windowHours + 'h. It was flagged for admin review' +
+                            (out.level === 'critical' ? ', and further cancels now need admin approval.' : '.'));
+                    }
+                } catch (guardError) { console.warn('Void guard follow-up failed (the cancel itself succeeded):', guardError); }
+            }
+            // The onSnapshot listener re-renders the row as Cancelled automatically.
         } catch (e) {
-            alert('Cancellation rejected: ' + e.message);
-        } finally {
+            showCancelError('Cancellation rejected: ' + e.message);
             btn.disabled = false;
-            btn.innerHTML = originalHtml;
         }
     }
 
@@ -697,6 +934,15 @@ include 'templates/header.php';
             btn.disabled = false;
             btn.innerText = 'Confirm Delivery';
         }
+    }
+
+    // Custom AR bouquet photo: opens the whole photo in a viewer on this page (click anywhere to close).
+    function openBouquetPhoto(url) {
+        document.getElementById('bouquetPhotoImg').src = url;
+        document.getElementById('bouquetPhotoOverlay').classList.add('open');
+    }
+    function closeBouquetPhoto() {
+        document.getElementById('bouquetPhotoOverlay').classList.remove('open');
     }
 </script>
 <?php include 'templates/footer.php'; ?>

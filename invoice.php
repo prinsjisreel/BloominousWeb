@@ -183,7 +183,7 @@ include 'templates/header.php';
             </div>
         </div>
 
-        <table class="inv-items">
+        <table class="inv-items bloom-keep-table">
             <thead>
                 <tr>
                     <th>Item</th>
@@ -266,13 +266,47 @@ include 'templates/header.php';
         document.getElementById('invoiceCard').style.display = 'none';
     }
 
+    // The delivery record (collection `deliveries`, same id as the order) holds
+    // the proof photo, rider and who received it. It is laid over the order so
+    // the receipt below keeps reading the same field names; an order with no
+    // record (older deliveries) just uses its own fields.
+    let lastOrderDoc = null;
+    let deliveryRec = null;
+
+    function withDelivery(o, d) {
+        if (!d) return o;
+        const m = Object.assign({}, o);
+        const put = (keys, v) => { if (v !== undefined && v !== null && v !== '') keys.forEach(k => { m[k] = v; }); };
+        put(['trackingNumber'], d.trackingNumber);
+        put(['courierName'], d.courierName);
+        put(['podRecipient'], d.receivedBy);
+        put(['podPhotoUrl', 'proofOfDeliveryPhoto'], d.proofPhoto);
+        put(['deliveredAt'], d.deliveredAt);
+        return m;
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
+        // Live delivery record: when it arrives or changes, redraw the receipt.
+        db.collection('deliveries').doc(orderId).onSnapshot(d => {
+            deliveryRec = d.exists ? d.data() : null;
+            if (lastOrderDoc) renderInvoice(lastOrderDoc);
+        }, err => console.warn('Delivery record not available:', err.message));
+
         db.collection('orders').doc(orderId).onSnapshot(doc => {
+            lastOrderDoc = doc;
+            renderInvoice(doc);
+        }, err => {
+            console.error('Invoice load error:', err);
+            showLoadError('Could not load this invoice: ' + err.message);
+        });
+    });
+
+    function renderInvoice(doc) {
             if (!doc.exists) {
                 showLoadError('This invoice could not be found. It may have been deleted, or it belongs to another branch.');
                 return;
             }
-            const o = doc.data();
+            const o = withDelivery(doc.data(), deliveryRec);
             const walkIn = isWalkIn(o);
 
             // Same rule as invoice_portal.php, so the badge always matches the list.
@@ -397,11 +431,7 @@ include 'templates/header.php';
                     setTimeout(downloadInvoicePdf, 400);
                 }
             }
-        }, err => {
-            console.error('Invoice load error:', err);
-            showLoadError('Could not load this invoice: ' + err.message);
-        });
-    });
+    }
 
     function printInvoice() {
         if (!invoiceReady) return;

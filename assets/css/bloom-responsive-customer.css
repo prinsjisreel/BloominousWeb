@@ -1,0 +1,78 @@
+/* ==========================================================================
+   Bloominous — responsive layer for CUSTOMER-facing pages (additive only)
+   shop, cart, checkout, my_orders, landing_page, about, success, cancel
+   Loaded last, so it only adjusts sizes/spacing on small screens.
+   Desktop (> 640px) is not affected.
+   ========================================================================== */
+html { -webkit-text-size-adjust: 100%; }
+img, video, canvas { max-width: 100%; }
+
+@media screen and (max-width: 640px) {
+    /* Shop navbar: tighter links so "Join Now" is never cut off */
+    /* Row 1: logo.  Row 2: Shop / My Orders / cart / Login / Join Now spread evenly across the full width.
+       (Before, the links bunched up on one side and wrapped unevenly.) */
+    #shopNav .shop-nav-inner { flex-wrap: wrap; row-gap: 10px; }
+    #shopNav .shop-nav-inner > div.flex.items-center { flex: 1 1 100%; order: 2; gap: 8px !important; flex-wrap: wrap; justify-content: space-between !important; }
+    #shopNav .shop-nav-inner a.px-5 { padding: 6px 12px !important; }
+    #shopNav .shop-nav-inner a,
+    #shopNav .shop-nav-inner .tracking-widest { letter-spacing: .08em !important; font-size: 10px !important; }
+    #shopNav h1 { font-size: 1.15rem !important; }
+
+    /* Big hero headings sized for desktop */
+    h2.text-5xl { font-size: 2rem !important; line-height: 1.1 !important; }
+    h1.text-5xl, h1.text-6xl { font-size: 2.1rem !important; line-height: 1.1 !important; }
+
+    /* Result cards (success / cancel) and modals get breathing room */
+    .success-card, .cancel-card { padding: 32px 20px !important; border-radius: 24px !important; }
+    .rate-card { padding: 22px 16px !important; }
+
+    /* Tables / wide blocks scroll inside their own box instead of the page */
+    table { max-width: 100%; }
+    .overflow-x-auto { -webkit-overflow-scrolling: touch; }
+
+    /* Easier tapping + stop iOS zoom-on-focus */
+    input, select, textarea { font-size: 16px; }
+    button, .btn { min-height: 40px; }
+}
+
+@media screen and (max-width: 380px) {
+    #shopNav .shop-nav-inner > div.flex.items-center { gap: 6px !important; }
+    #shopNav .shop-nav-inner a.px-5 { padding: 6px 10px !important; }
+    h2.text-5xl { font-size: 1.75rem !important; }
+}
+
+/* --------------------------------------------------------------------------
+   Shop product grid: 2 cards per row on phones & small tablets,
+   3 per row on larger tablets, 4 on desktop (the page's own default).
+   -------------------------------------------------------------------------- */
+@media screen and (max-width: 767px) {
+    #product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 12px !important; }
+    #product-grid .col-span-full { grid-column: 1 / -1; }
+    #product-grid .product-card { border-radius: 16px; }
+    #product-grid .product-card:hover { transform: none; }       /* no "lift" on touch screens */
+    #product-grid .product-card > div.relative { height: 140px !important; }
+    #product-grid .product-info { padding: 12px !important; }
+    #product-grid .product-info h3 { font-size: 0.85rem; }
+    #product-grid .product-info p.text-lg { font-size: 1rem !important; }
+    #product-grid .btn-add { padding: 10px 6px; font-size: 0.65rem; border-radius: 10px; }
+}
+@media screen and (min-width: 768px) and (max-width: 1023px) {
+    #product-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 20px !important; }
+}
+
+/* --------------------------------------------------------------------------
+   Shop category chips: ONE swipeable row on phones & tablets
+   -------------------------------------------------------------------------- */
+@media screen and (max-width: 1023px) {
+    #categoryChips {
+        flex-wrap: nowrap !important;
+        overflow-x: auto;
+        overflow-y: hidden;
+        -webkit-overflow-scrolling: touch;
+        scroll-snap-type: x proximity;
+        scrollbar-width: none;              /* Firefox: hide the bar */
+        padding: 4px 4px 10px;              /* room so the active chip's shadow isn't clipped */
+    }
+    #categoryChips::-webkit-scrollbar { display: none; }  /* Chrome/Safari/Android */
+    #categoryChips .cat-chip { flex: 0 0 auto; white-space: nowrap; scroll-snap-align: start; }
+}

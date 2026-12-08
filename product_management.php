@@ -80,6 +80,37 @@ include 'templates/header.php';
     html[data-theme="dark"] .main-content-area .shadow-pink-100 { box-shadow: none; }
     html[data-theme="dark"] .main-content-area :is(.text-gray-800, .text-gray-700) { color: var(--text-main); }
     html[data-theme="dark"] .main-content-area :is(.text-gray-500, .text-gray-400, .text-gray-300) { color: var(--text-light); }
+
+    /* ============ Barcode print button + picker ============ */
+    .header-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .print-btn { display: none; align-items: center; gap: 8px; padding: 12px 20px; border-radius: 14px; border: 1.5px solid var(--primary); background: transparent; color: var(--primary); font-weight: 800; font-size: 0.8rem; cursor: pointer; transition: 0.2s; }
+    .print-btn:hover { background: var(--primary); color: #fff; transform: translateY(-2px); }
+    .bc-overlay { display: none; position: fixed; inset: 0; z-index: 1000; background: rgba(0,0,0,0.55); align-items: center; justify-content: center; padding: 16px; }
+    .bc-overlay.open { display: flex; }
+    .bc-modal { background: var(--surface); color: var(--text-main); border: 1px solid var(--border-color); border-radius: 24px; width: 100%; max-width: 640px; max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; }
+    .bc-head { padding: 22px 26px 12px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+    .bc-head h3 { margin: 0; font-size: 1.3rem; font-weight: 900; }
+    .bc-head p { margin: 4px 0 0; font-size: 0.75rem; color: var(--text-light); font-weight: 500; }
+    .bc-close { background: transparent; border: none; color: var(--text-light); font-size: 1.2rem; cursor: pointer; }
+    .bc-tools { padding: 8px 26px 12px; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .bc-search { flex: 1; min-width: 160px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--surface-alt); color: var(--text-main); font-size: 0.85rem; font-weight: 600; outline: none; }
+    .bc-search:focus { border-color: var(--primary); }
+    .bc-link { background: transparent; border: none; color: var(--primary); font-weight: 800; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 1px; cursor: pointer; }
+    .bc-list { overflow-y: auto; padding: 0 26px; flex: 1; border-top: 1px solid var(--border-color); border-bottom: 1px solid var(--border-color); }
+    .bc-row { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--border-color); cursor: pointer; }
+    .bc-row:last-child { border-bottom: none; }
+    .bc-row input { accent-color: var(--primary); width: 16px; height: 16px; flex-shrink: 0; }
+    .bc-name { font-weight: 700; font-size: 0.9rem; flex: 1; min-width: 0; }
+    .bc-code { font-family: 'Courier New', monospace; font-size: 0.72rem; font-weight: 800; color: var(--text-light); letter-spacing: 1px; white-space: nowrap; }
+    .bc-empty { padding: 30px 0; text-align: center; color: var(--text-light); font-size: 0.85rem; font-weight: 600; }
+    .bc-foot { padding: 16px 26px 22px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .bc-copies { display: flex; align-items: center; gap: 8px; font-size: 0.72rem; font-weight: 800; color: var(--text-light); text-transform: uppercase; letter-spacing: 1px; }
+    .bc-copies input { width: 64px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border-color); background: var(--surface-alt); color: var(--text-main); font-weight: 700; outline: none; }
+    .bc-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .bc-btn { padding: 11px 18px; border-radius: 12px; font-weight: 800; font-size: 0.75rem; cursor: pointer; border: 1.5px solid var(--primary); transition: 0.2s; }
+    .bc-btn.ghost { background: transparent; color: var(--primary); }
+    .bc-btn.solid { background: var(--primary); color: #fff; }
+    .bc-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 </style>
 
 <div class="main-content-area">
@@ -89,9 +120,14 @@ include 'templates/header.php';
             <p class="text-gray-400 text-sm font-medium mt-1">Real-time stock monitoring and replenishment.</p>
             <span id="viewPill" class="view-pill" style="display:none;"></span>
         </div>
-        <a href="add_product.php" class="btn-primary shadow-lg shadow-pink-100">
-            <i class="fas fa-plus-circle"></i> <span>Catalog Item</span>
-        </a>
+        <div class="header-actions">
+            <button type="button" id="printBarcodesBtn" class="print-btn">
+                <i class="fas fa-print"></i> <span>Print Barcodes</span>
+            </button>
+            <a href="add_product.php" class="btn-primary shadow-lg shadow-pink-100">
+                <i class="fas fa-plus-circle"></i> <span>Catalog Item</span>
+            </a>
+        </div>
     </div>
 
     <div id="legacyBanner" class="legacy-banner">
@@ -483,6 +519,148 @@ include 'templates/header.php';
             archiveItem(item);
         }
     });
+</script>
+
+<!-- Print Barcodes picker -->
+<div id="bcOverlay" class="bc-overlay">
+    <div class="bc-modal" role="dialog" aria-modal="true" aria-labelledby="bcTitle">
+        <div class="bc-head">
+            <div>
+                <h3 id="bcTitle" class="brand-font">Print Barcodes</h3>
+                <p>Tick the products you want, or print every barcode at once.</p>
+            </div>
+            <button type="button" id="bcClose" class="bc-close" aria-label="Close"><i class="fas fa-xmark"></i></button>
+        </div>
+        <div class="bc-tools">
+            <input type="text" id="bcSearch" class="bc-search" placeholder="Search name or code...">
+            <button type="button" id="bcSelectAll" class="bc-link">Select all</button>
+            <button type="button" id="bcSelectNone" class="bc-link">Clear</button>
+        </div>
+        <div id="bcList" class="bc-list"></div>
+        <div class="bc-foot">
+            <label class="bc-copies">Copies each <input type="number" id="bcCopies" min="1" max="50" value="1"></label>
+            <div class="bc-actions">
+                <button type="button" id="bcPrintAll" class="bc-btn ghost">Print all</button>
+                <button type="button" id="bcPrintSelected" class="bc-btn solid">Print selected (0)</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+    // =====================================================================
+    // PRINT BARCODES
+    // 1) The button opens a picker listing every product that HAS a code
+    //    (currentItems = the same rows the table shows, so it follows the branch view).
+    // 2) "Print" draws each barcode as an SVG, puts them on a sheet of labels inside
+    //    a hidden <iframe>, and opens the browser's print dialog for that sheet only.
+    // =====================================================================
+    (function () {
+        const overlay = document.getElementById('bcOverlay');
+        const listEl = document.getElementById('bcList');
+        const searchEl = document.getElementById('bcSearch');
+        const copiesEl = document.getElementById('bcCopies');
+        const btnSelected = document.getElementById('bcPrintSelected');
+        const btnAll = document.getElementById('bcPrintAll');
+        const openBtn = document.getElementById('printBarcodesBtn');
+        const picked = new Set();   // item.key of every ticked product
+
+        // Admins only (same rule as the other admin tools on this page).
+        if (IS_ADMIN) openBtn.style.display = 'inline-flex';
+
+        function printable() { return currentItems.filter(i => i.code); }
+
+        function drawList() {
+            const q = searchEl.value.trim().toLowerCase();
+            const rows = printable().filter(i => !q || (i.name || '').toLowerCase().includes(q) || i.code.toLowerCase().includes(q));
+            if (rows.length === 0) {
+                listEl.innerHTML = '<div class="bc-empty">No products with a barcode to show.</div>';
+            } else {
+                listEl.innerHTML = rows.map(i => `
+                    <label class="bc-row">
+                        <input type="checkbox" data-key="${escapeHtml(i.key)}" ${picked.has(i.key) ? 'checked' : ''}>
+                        <span class="bc-name">${escapeHtml(i.name || 'Unnamed')}</span>
+                        <span class="bc-code">${escapeHtml(i.code)}</span>
+                    </label>`).join('');
+            }
+            updateCount();
+        }
+
+        function updateCount() {
+            const live = printable().filter(i => picked.has(i.key)).length;
+            btnSelected.textContent = 'Print selected (' + live + ')';
+            btnSelected.disabled = live === 0;
+            btnAll.disabled = printable().length === 0;
+        }
+
+        // One barcode as SVG text. JsBarcode can draw into a detached <svg>.
+        function barcodeSvg(code) {
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            JsBarcode(svg, code, { format: 'CODE128', height: 55, width: 2, displayValue: true, fontSize: 14, margin: 8, background: '#ffffff', lineColor: '#000000' });
+            return svg.outerHTML;
+        }
+
+        function printItems(items) {
+            const copies = Math.min(Math.max(parseInt(copiesEl.value, 10) || 1, 1), 50);
+            const labels = [];
+            const failed = [];
+            items.forEach(item => {
+                let svg;
+                try { svg = barcodeSvg(item.code); } catch (e) { failed.push(item.name || item.code); return; }
+                const price = '₱' + (item.price || 0).toLocaleString(undefined, { minimumFractionDigits: 2 });
+                for (let c = 0; c < copies; c++) {
+                    labels.push('<div class="label"><div class="n">' + escapeHtml(item.name || 'Unnamed') + '</div>' + svg + '<div class="p">' + price + '</div></div>');
+                }
+            });
+            if (labels.length === 0) { alert('Nothing to print: none of the selected codes could be drawn as a barcode.'); return; }
+            if (failed.length) alert('These products have a code that cannot be drawn as a barcode and were skipped:\n' + failed.join('\n'));
+
+            const sheet = '<!doctype html><html><head><meta charset="utf-8"><title>Product Barcodes</title><style>'
+                + '@page { size: A4; margin: 10mm; }'
+                + 'body { font-family: Arial, sans-serif; margin: 0; }'
+                + '.grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6mm; }'
+                + '.label { border: 1px dashed #999; border-radius: 3mm; padding: 3mm; text-align: center; break-inside: avoid; page-break-inside: avoid; }'
+                + '.label svg { width: 100%; height: auto; display: block; }'
+                + '.n { font-size: 11pt; font-weight: 700; margin-bottom: 2mm; }'
+                + '.p { font-size: 10pt; font-weight: 700; margin-top: 1mm; }'
+                + '</style></head><body><div class="grid">' + labels.join('') + '</div></body></html>';
+
+            const frame = document.createElement('iframe');
+            frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;';
+            document.body.appendChild(frame);
+            const doc = frame.contentWindow.document;
+            doc.open(); doc.write(sheet); doc.close();
+            // Give the sheet a moment to lay out, then print only that sheet.
+            setTimeout(() => {
+                frame.contentWindow.focus();
+                frame.contentWindow.print();
+                setTimeout(() => frame.remove(), 1500);
+            }, 300);
+        }
+
+        openBtn.addEventListener('click', () => { searchEl.value = ''; drawList(); overlay.classList.add('open'); });
+        document.getElementById('bcClose').addEventListener('click', () => overlay.classList.remove('open'));
+        overlay.addEventListener('click', e => { if (e.target === overlay) overlay.classList.remove('open'); });
+        searchEl.addEventListener('input', drawList);
+        listEl.addEventListener('change', e => {
+            const box = e.target.closest('input[data-key]');
+            if (!box) return;
+            if (box.checked) picked.add(box.dataset.key); else picked.delete(box.dataset.key);
+            updateCount();
+        });
+        document.getElementById('bcSelectAll').addEventListener('click', () => {
+            // Selects what the search box currently shows.
+            listEl.querySelectorAll('input[data-key]').forEach(b => { b.checked = true; picked.add(b.dataset.key); });
+            updateCount();
+        });
+        document.getElementById('bcSelectNone').addEventListener('click', () => {
+            picked.clear();
+            listEl.querySelectorAll('input[data-key]').forEach(b => { b.checked = false; });
+            updateCount();
+        });
+        btnSelected.addEventListener('click', () => printItems(printable().filter(i => picked.has(i.key))));
+        btnAll.addEventListener('click', () => printItems(printable()));
+    })();
 </script>
 
 <?php include 'templates/footer.php'; ?>

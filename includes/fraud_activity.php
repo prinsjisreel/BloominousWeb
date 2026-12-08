@@ -129,6 +129,12 @@ const BLOOM_FRAUD_CODE_RULES = [
     'ip_vpn_proxy'          => ['tier' => 'moderate_strong', 'group' => 'network'],
     'geo_mismatch'          => ['tier' => 'moderate_strong', 'group' => 'location'],
     // Supporting (relationship / context signals with common legit causes)
+    // location_mismatch (phone is far from the delivery address, not a gift):
+    //   an honest customer can order from the office to their home, so this is
+    //   only a hint (6 points). It shares the "location" group with geo_mismatch,
+    //   so the two never add up. It is FORGIVEN once the order is delivered:
+    //   see bloom_forgive_location_mismatch() below.
+    'location_mismatch'     => ['tier' => 'supporting',      'group' => 'location'],
     // velocity_repeat (exactly 1 earlier order within 5 min): Sparkov lift
     // 3.95, a real but moderate signal; honest customers sometimes reorder
     // a forgotten item. Shares the "velocity" group with velocity_rapid,
@@ -533,6 +539,81 @@ function bloom_build_fraud_customer_update(array $customer, array $activities, $
         'riskScore' => bloom_fraud_score($mergedCodes),
         'riskLevel' => bloom_fraud_risk_level($mergedCategories, $mergedCodes),
         'lastFraudActivityAt' => $now,
+    ];
+}
+
+/*
+ * LOCATION MISMATCH (phone far from the delivery address) - settings.
+ *
+ *   BLOOM_LOCATION_MISMATCH_KM  = 20   Only a big gap counts, so a trip across
+ *                                      town (office -> home) is not a sign.
+ *                                      DESIGN PARAMETER: change it here.
+ *
+ * The code is added to the customer's account when it happens, then taken
+ * off again after the flagged order is delivered (see the function below),
+ * so an honest customer who keeps ordering from other places never piles
+ * up points. The ORDER keeps its own copy of the flag as a permanent record.
+ */
+const BLOOM_LOCATION_MISMATCH_KM = 20;
+const BLOOM_LOCATION_MISMATCH_CODE = 'location_mismatch';
+const BLOOM_LOCATION_MISMATCH_REASON = 'Device-to-Destination Mismatch: the phone was far from the delivery address';
+
+// Codes that live in the "Account Theft" category. Used to decide whether the
+// category can be removed once the mismatch code is forgiven.
+const BLOOM_ACCOUNT_TAKEOVER_CODES = ['ip_tor_abuse', 'ip_vpn_proxy', 'geo_mismatch', 'location_mismatch'];
+
+/**
+ * FORGIVENESS: a delivered order proves the customer was honest.
+ *
+ * If the account carries 'location_mismatch', look at every earlier order that
+ * was flagged with it. When ALL of them have been delivered/completed, take the
+ * code (and its text, and the "Account Theft" category if nothing else keeps it
+ * there) off the account and recompute the score and level.
+ * If even one flagged order is still open, cancelled or undelivered, nothing
+ * changes: the flag stays.
+ *
+ * $orderRows are the customer's orders as bloom_firestore_query_rest() returns
+ * them (each row has 'data').
+ *
+ * Returns the customer fields to save, or [] when there is nothing to forgive.
+ * It never touches restrictions, admin decisions or any other code.
+ */
+function bloom_forgive_location_mismatch(array $customer, array $orderRows): array
+{
+    $codes = bloom_clean_string_list($customer['fraudCodes'] ?? []);
+    if (!in_array(BLOOM_LOCATION_MISMATCH_CODE, $codes, true)) {
+        return [];
+    }
+
+    foreach ($orderRows as $row) {
+        $order = is_array($row['data'] ?? null) ? $row['data'] : [];
+        $orderCodes = bloom_clean_string_list($order['fraudCodes'] ?? []);
+        if (!in_array(BLOOM_LOCATION_MISMATCH_CODE, $orderCodes, true)) {
+            continue;
+        }
+        $status = strtolower(trim((string) ($order['status'] ?? '')));
+        if (!in_array($status, BLOOM_COMPLETED_ORDER_STATUSES, true)) {
+            return []; // a flagged order is still not delivered: keep the flag
+        }
+    }
+
+    $newCodes = array_values(array_diff($codes, [BLOOM_LOCATION_MISMATCH_CODE]));
+    $newFlags = array_values(array_diff(
+        bloom_clean_string_list($customer['fraudFlags'] ?? []),
+        [BLOOM_LOCATION_MISMATCH_REASON]
+    ));
+
+    $newCategories = bloom_clean_string_list($customer['fraudCategories'] ?? []);
+    if (count(array_intersect($newCodes, BLOOM_ACCOUNT_TAKEOVER_CODES)) === 0) {
+        $newCategories = array_values(array_diff($newCategories, ['account_takeover']));
+    }
+
+    return [
+        'fraudCodes' => $newCodes,
+        'fraudFlags' => $newFlags,
+        'fraudCategories' => $newCategories,
+        'riskScore' => bloom_fraud_score($newCodes),
+        'riskLevel' => bloom_fraud_risk_level($newCategories, $newCodes),
     ];
 }
 

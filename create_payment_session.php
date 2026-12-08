@@ -32,6 +32,7 @@
 require_once __DIR__ . '/includes/firestore_rest.php';
 require_once __DIR__ . '/includes/payment_helper.php';
 require_once __DIR__ . '/includes/rate_limiter.php';
+require_once __DIR__ . '/includes/fraud_activity.php';
 
 // Rate-limit settings. Window is in seconds (600 = 10 minutes).
 const BLOOM_PAYMENT_LIMIT_WINDOW_SECONDS = 600;
@@ -98,6 +99,26 @@ try {
         bloom_json_response(['success' => false, 'message' => 'Order not found.'], 404);
     }
 
+    // --- 4b. A restricted or blacklisted account cannot pay at all ---
+    // submit_order.php already refuses NEW orders from such accounts, but an
+    // order created BEFORE the restriction could still be paid online. This
+    // closes that gap: no payment page is created while the restriction is
+    // active. (Same rule and same reply as submit_order.php.)
+    $payer = bloom_firestore_get_document_rest('customers', $uid);
+    if ($payer !== null) {
+        if (($payer['status'] ?? null) === 'blocked') {
+            bloom_json_response(['success' => false, 'code' => 'BLOCKED', 'message' => 'This account has been blocked.'], 403);
+        }
+        if (bloom_restriction_state($payer)['active']) {
+            bloom_json_response([
+                'success' => false,
+                'code' => 'RESTRICTED',
+                'message' => 'Your account is currently restricted, so payments are paused. You can send an appeal for an admin to review.',
+                'canAppeal' => true,
+            ], 403);
+        }
+    }
+
     if (($order['paymentStatus'] ?? '') === 'Paid') {
         bloom_json_response(['success' => false, 'code' => 'ALREADY_PAID', 'message' => 'This order is already paid.'], 409);
     }
@@ -148,6 +169,7 @@ try {
         'customerName' => $order['customer_name'] ?? '',
         'email'        => $order['email'] ?? '',
         'phone'        => $order['phone'] ?? '',
+        'returnBase'   => (string) ($body['returnBase'] ?? ''), // validated inside the helper
     ]);
 
     // Remember EVERY session we ever made for this order, so a payment on

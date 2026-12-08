@@ -28,6 +28,8 @@ session_start();
         .btn-retry:hover { background: #000; transform: scale(1.05); }
         .btn-secondary { display: inline-block; color: #999; font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: 2px; margin-top: 20px; }
     </style>
+    <!-- Responsive layer for phones/tablets (customer pages) -->
+    <link rel="stylesheet" href="../assets/css/bloom-responsive-customer.css?v=<?php echo @filemtime(__DIR__ . '/../assets/css/bloom-responsive-customer.css') ?: 1; ?>">
 </head>
 <body class="min-h-screen flex items-center justify-center p-6">
 

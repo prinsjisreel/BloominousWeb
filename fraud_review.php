@@ -20,7 +20,10 @@
  *     -> records the decision, in ONE transaction:
  *        confirmed_fraud: account blacklisted (status 'blocked') and
  *                         every device linked to it banned.
- *        false_alarm:     any restriction lifted, and this customer is
+ *        false_alarm:     any restriction lifted, the stored score is
+ *                         LOWERED to BLOOM_REVIEW_FALSE_ALARM_SCORE (the
+ *                         fraud HISTORY is kept, so new activity rebuilds
+ *                         the score from everything), and this customer is
  *                         allow-listed on banned devices linked to them
  *                         (the device stays banned for everyone else,
  *                         see section 3c of submit_order.php).
@@ -76,6 +79,14 @@ const BLOOM_REVIEW_ADMIN_ROLES = ['admin', 'super-admin'];
 const BLOOM_REVIEW_FLAG_CONFIRMED = 'Account blacklisted by admin after review (confirmed fraud)';
 const BLOOM_REVIEW_FLAG_FALSE_ALARM = 'Reviewed by admin: false alarm';
 const BLOOM_REVIEW_FLAG_RESTRICTION_LIFTED = 'Restriction lifted by admin after review (false alarm)';
+
+// After a FALSE ALARM the stored score drops to this clean baseline (or stays
+// where it is when it was already lower). It is the same baseline an approved
+// appeal uses (BLOOM_APPEAL_APPROVED_SCORE in fraud_appeal.php), so both kinds
+// of approval behave the same. Only the score numbers change. fraudCodes,
+// fraudCategories, fraudFlags and every order's own fraud fields stay, so a
+// repeat offence is judged against the whole history, not as a first-timer.
+const BLOOM_REVIEW_FALSE_ALARM_SCORE = 10;
 
 /**
  * Sends ONE JSON reply and stops the script.
@@ -361,6 +372,25 @@ $outcome = bloom_firestore_transaction_rest(function (BloomRestTransaction $tx) 
         $restrictionLifted = true;
     }
 
+    // FALSE ALARM lowers the score, but keeps the history (see the constant).
+    $scoreBefore = null;
+    $scoreAfter = null;
+    if (!$isConfirmed) {
+        $scoreBefore = is_numeric($fresh['riskScore'] ?? null)
+            ? (int) $fresh['riskScore']
+            : (is_numeric($fresh['fraudScore'] ?? null) ? (int) $fresh['fraudScore'] : 0);
+        $scoreAfter = min($scoreBefore, BLOOM_REVIEW_FALSE_ALARM_SCORE);
+        if (array_key_exists('riskScore', $fresh)) {
+            $update['riskScore'] = $scoreAfter;
+        }
+        if (array_key_exists('fraudScore', $fresh)) {
+            $update['fraudScore'] = $scoreAfter;
+        }
+        // Same keys an approved appeal saves, so dashboards read both alike.
+        $update['fraudReview']['scoreBeforeApproval'] = $scoreBefore;
+        $update['fraudReview']['scoreAfterApproval'] = $scoreAfter;
+    }
+
     $update['fraudFlags'] = bloom_merge_unique(bloom_clean_string_list($fresh['fraudFlags'] ?? []), $notes);
     $tx->set('customers', $targetUid, $update, true);
 
@@ -401,6 +431,8 @@ $outcome = bloom_firestore_transaction_rest(function (BloomRestTransaction $tx) 
         'restrictionLifted' => $restrictionLifted,
         'allowListedDevices' => count($bannedDocs),
         'householdAddresses' => $isConfirmed ? 0 : count($householdDocs),
+        'scoreBefore' => $scoreBefore,
+        'scoreAfter' => $scoreAfter,
     ];
 });
 
@@ -415,6 +447,8 @@ $restrictionLifted = (bool) ($outcome['restrictionLifted'] ?? false);
 $allowListedDevices = (int) ($outcome['allowListedDevices'] ?? 0);
 $householdAddressesCleared = (int) ($outcome['householdAddresses'] ?? 0);
 $bannedDeviceCount = $isConfirmed ? count($deviceHashes) : 0;
+$scoreBefore = $outcome['scoreBefore'] ?? null;
+$scoreAfter = $outcome['scoreAfter'] ?? null;
 
 // --- 8. Audit trail (best-effort: the decision is already saved) ---
 try {
@@ -422,6 +456,7 @@ try {
         ? "Confirmed fraud after review: account blacklisted, {$bannedDeviceCount} device(s) banned."
         : 'Reviewed fraud activity: marked as false alarm.'
             . ($restrictionLifted ? ' Restriction lifted.' : '')
+            . ($scoreBefore !== null ? " Score lowered from {$scoreBefore} to {$scoreAfter}; fraud history kept." : '')
             . ($allowListedDevices > 0 ? " Customer allow-listed on {$allowListedDevices} banned device(s)." : '')
             . ($householdAddressesCleared > 0 ? " Marked as known household on {$householdAddressesCleared} shared address(es)." : '');
 
@@ -437,6 +472,8 @@ try {
         'review' => $review,
         'bannedDeviceCount' => $bannedDeviceCount,
         'restrictionLifted' => $restrictionLifted,
+        'scoreBefore' => $scoreBefore,
+        'scoreAfter' => $scoreAfter,
         'allowListedDevices' => $allowListedDevices,
         'householdAddressesCleared' => $householdAddressesCleared,
         'source' => 'fraud_review.php',
@@ -451,6 +488,8 @@ bloom_review_respond([
     'decision' => $decision,
     'bannedDeviceCount' => $bannedDeviceCount,
     'restrictionLifted' => $restrictionLifted,
+    'scoreBefore' => $scoreBefore,
+    'scoreAfter' => $scoreAfter,
     'allowListedDevices' => $allowListedDevices,
     'householdAddressesCleared' => $householdAddressesCleared,
     'review' => bloom_review_for_json($review),

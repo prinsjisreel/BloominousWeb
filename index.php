@@ -141,6 +141,28 @@ if (isset($_SESSION['admin_id']) || isset($_SESSION['user_id'])) {
              box-shadow: none !important;
          }
         .toggle-password svg { width: 20px; height: 20px; display: block; }
+
+        /* ---- Responsive: the card must fit ANY screen width ----
+           On phones only, box-sizing:border-box makes the width include the padding (before, the
+           padding was added on top, so the card was wider than the screen). Desktop is untouched. */
+        @media (max-width: 560px) {
+            .login-container { box-sizing: border-box; }
+            /* centered both ways: auto side margins + the card fills the width minus a gutter */
+            body { align-items: center; justify-content: center; }
+            .login-container { padding: 2.2rem 1.4rem; margin: 1rem auto; border-radius: 28px; width: calc(100% - 2rem); max-width: 480px; }
+            .brand-name { font-size: 2.3rem; letter-spacing: 4px; margin-bottom: 1.2rem; }
+            h2 { font-size: 1.9rem; }
+            p.subtitle { font-size: 0.72rem; letter-spacing: 1.5px; margin-bottom: 1.8rem; }
+            input { padding: 1rem 1.2rem; font-size: 16px; }   /* 16px stops the phone from zooming in */
+            button { padding: 1rem; letter-spacing: 2px; margin-top: 1.4rem; }
+            .register-link { margin-top: 2rem; }
+            .register-link a { display: inline-block; margin-left: 4px; }
+        }
+        @media (max-width: 360px) {
+            .login-container { padding: 1.8rem 1rem; margin: 0.6rem auto; width: calc(100% - 1.2rem); }
+            .brand-name { font-size: 2rem; letter-spacing: 3px; }
+            h2 { font-size: 1.6rem; }
+        }
     </style>
 </head>
 <body>

@@ -172,7 +172,7 @@ include 'templates/header.php';
                     <h4 class="brand-font text-2xl font-black text-gray-800"><i class="fa-solid fa-users mr-2 text-[#7B79F2]"></i> Active Employees</h4>
                 </div>
                 <div class="overflow-x-auto">
-                    <table>
+                    <table class="bloom-keep-table">
                         <thead>
                             <tr>
                                 <th>Employee</th>
@@ -302,10 +302,15 @@ include 'templates/header.php';
 
                 // STEP 3b: the new account writes its slim role pointer.
                 step = 'writing the role pointer in users (new account session)';
+                // The name the super admin typed is copied here too: the mobile app and the top bar read the
+                // name from users/{uid}, so the employee sees it automatically and does not have to type it.
                 await secondaryApp.firestore().collection('users').doc(uid).set({
                     uid: uid,
                     email: email,
                     role: profileData.role,
+                    firstName: profileData.firstName || '',
+                    middleName: profileData.middleName || '',
+                    lastName: profileData.lastName || '',
                     created_at: firebase.firestore.FieldValue.serverTimestamp()
                 });
 

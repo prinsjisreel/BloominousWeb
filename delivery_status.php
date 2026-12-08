@@ -143,8 +143,25 @@ include 'templates/header.php';
 
         // Walk-in orders are handed over in person and have no delivery leg, so this
         // monitor only ever shows online (type 'WEB') orders.
+        // Delivery records (collection `deliveries`) by order id: proof photo,
+        // rider, who received it, tracking number. Orders without a record
+        // (older deliveries) keep using their own fields.
+        let deliveryRecs = {};
+        let lastSnap = null;
+
+        db.collection('deliveries').where('branchId', '==', window.currentBranch).onSnapshot(s => {
+            deliveryRecs = {};
+            s.forEach(d => { deliveryRecs[d.id] = d.data(); });
+            if (lastSnap) renderDeliveries(lastSnap);
+        }, err => console.warn('Delivery records not available:', err.message));
+
         db.collection('orders').where('branchId', '==', window.currentBranch).onSnapshot(snap => {
-            const onlineDocs = snap.docs.filter(doc => (doc.data().type || 'WEB') !== 'POS');
+            lastSnap = snap;
+            renderDeliveries(snap);
+        });
+
+        function renderDeliveries(snap) {
+            const onlineDocs = snap.docs.filter(doc => String(doc.data().type || 'WEB').toUpperCase() !== 'POS');
 
             if (onlineDocs.length === 0) {
                 deliveryData.innerHTML = "<tr><td colspan='5' style='text-align: center; padding: 60px;' class='text-muted'>No online deliveries found.</td></tr>";
@@ -159,7 +176,12 @@ include 'templates/header.php';
 
             let html = '';
             docs.forEach(doc => {
-                const o = doc.data();
+                const rec = deliveryRecs[doc.id] || {};
+                const o = Object.assign({}, doc.data());
+                if (rec.proofPhoto) { o.podPhotoUrl = rec.proofPhoto; }
+                if (rec.courierName) { o.courierName = rec.courierName; }
+                if (rec.receivedBy) { o.podRecipient = rec.receivedBy; }
+                if (rec.trackingNumber) { o.trackingNumber = rec.trackingNumber; }
                 const id = doc.id;
                 const status = (o.status || 'pending').toLowerCase();
 
@@ -201,7 +223,7 @@ include 'templates/header.php';
                 `;
             });
             deliveryData.innerHTML = html;
-        });
+        }
     });
 
     // Clicking the POD thumbnail views the photo — read-only, never writes anything.

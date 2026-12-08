@@ -1,0 +1,466 @@
+/* ==========================================================================
+   Bloominous — responsive layer for the STAFF / ADMIN pages (additive only)
+   --------------------------------------------------------------------------
+   Loaded AFTER each page's own styles (via templates/header.php).
+   Above 1024px nothing here changes the desktop layout.
+   Below that, the web copies the arrangement of the mobile app:
+     • slide-in drawer menu opened by a hamburger in a sticky top app bar
+       (title of the page sits in the bar, like the app's AppBar)
+     • one rounded "top bar" card: branch picker · bell · name/role + avatar
+     • dashboard: small caps section labels + stat cards in 2 columns
+     • performance cards stacked full width with compact rows
+   Colors/fonts come from the web's own theme variables, so light/dark and
+   the amber brand color stay exactly the same as the web.
+   ========================================================================== */
+
+/* Safety nets that are harmless on desktop */
+html { -webkit-text-size-adjust: 100%; }
+img, video, canvas, svg { max-width: 100%; }
+.main-content { min-width: 0; box-sizing: border-box; }
+
+/* App bar, hamburger + backdrop are hidden on desktop */
+.bloom-appbar, .bloom-backdrop { display: none; }
+
+/* ---------- Tablet & phone: app-style layout ---------- */
+@media screen and (max-width: 1024px) {
+
+    /* --- Drawer (same idea as the app's Drawer) --- */
+    .sidebar {
+        transform: translateX(-105%);
+        transition: transform .25s ease;
+        width: 270px; max-width: 85vw;
+        z-index: 1003 !important;
+        box-shadow: none;
+    }
+    body.bloom-menu-open .sidebar { transform: translateX(0); box-shadow: 6px 0 30px rgba(0,0,0,.25); }
+    .bloom-backdrop {
+        display: block;
+        position: fixed; inset: 0; z-index: 1002;
+        background: rgba(0,0,0,.45);
+        opacity: 0; pointer-events: none; transition: opacity .25s ease;
+    }
+    body.bloom-menu-open .bloom-backdrop { opacity: 1; pointer-events: auto; }
+    body.bloom-menu-open { overflow: hidden; }
+
+    /* --- Sticky top app bar: hamburger + page title --- */
+    .bloom-appbar {
+        display: flex; align-items: center; gap: 6px;
+        position: fixed; top: 0; left: 0; right: 0; height: 56px; z-index: 1001;
+        padding: 0 8px;
+        background: var(--surface, #fff);
+        border-bottom: 1px solid var(--border-color, #f0f0f0);
+    }
+    .bloom-menu-btn {
+        display: flex; align-items: center; justify-content: center;
+        width: 44px; height: 44px; border: 0; border-radius: 12px; cursor: pointer;
+        background: transparent; color: var(--text-main, #363949); font-size: 20px;
+    }
+    .bloom-appbar-title {
+        font-family: 'Cormorant Garamond', serif; font-weight: 700; font-size: 24px;
+        color: var(--text-main, #363949);
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+
+    .main-content { margin-left: 0 !important; padding: 72px 16px 20px !important; }
+    .main-content > main, main { width: 100% !important; max-width: none !important; padding: 0 !important; }
+
+    /* --- Top bar card (branch · bell · profile in ONE row, like the app) --- */
+    .kiri-topbar {
+        flex-wrap: nowrap !important; justify-content: space-between !important;
+        gap: 12px; padding: 10px 14px !important; margin-bottom: 1.25rem !important;
+        border-radius: 16px !important; box-shadow: none !important;
+    }
+    .kiri-topbar > .flex.items-center { order: 1; flex: 1 1 auto; min-width: 0; margin: 0 !important; padding: 0 !important; border: 0 !important; }
+    .kiri-topbar > #notification-bell { order: 2; margin: 0 !important; flex: 0 0 auto; }
+    .kiri-topbar > .profile-link { order: 3; flex: 0 1 auto; min-width: 0; }
+    .kiri-topbar > .flex.items-center > .relative { width: 100%; }
+    #branch-selector { width: 100%; min-width: 0; background: transparent !important; border-color: transparent !important; padding-left: 0; font-size: 12px; text-overflow: ellipsis; }
+    .kiri-topbar .profile-link .text-right { min-width: 0; }
+    .kiri-topbar .profile-link .text-right p { max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* --- Page titles live in the app bar, so the big in-page title is hidden --- */
+    .top-header .title-area h1 { display: none; }
+    .top-header { margin-bottom: 1.25rem !important; gap: 12px; flex-wrap: wrap; }
+    .top-header .title-area p { margin-top: 0 !important; font-size: .65rem !important; }
+    /* date on the left, small "Live Nodes" chip on the right (one tidy row) */
+    .top-header { flex-wrap: nowrap !important; align-items: center !important; justify-content: space-between !important; }
+    .top-header .title-area { min-width: 0; flex: 1 1 auto; }
+    .top-header > .flex.gap-4 { flex: 0 0 auto; }
+    .top-header > .flex.gap-4 > div { padding: 8px 14px !important; min-width: 0 !important; border-radius: 16px !important; }
+    .top-header > .flex.gap-4 .brand-font { font-size: 1.1rem !important; }
+
+    /* --- Dashboard: label + 2-column stat cards (like the app's GridView.count(2)) --- */
+    .insights-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 14px !important; margin-bottom: 2rem !important;
+    }
+    .insights-grid::before {
+        content: 'BUSINESS SUMMARY'; grid-column: 1 / -1;
+        font-size: 12px; font-weight: 700; letter-spacing: 1.2px; color: var(--text-light, #7d8da1);
+    }
+    .insights-grid .stat-card { padding: 16px !important; border-radius: 16px !important; }
+    .insights-grid .stat-card:hover { transform: none; }
+    .insights-grid .stat-card h1 { font-size: 1.5rem !important; margin-bottom: 2px; }
+    .insights-grid .stat-card p { font-size: .6rem !important; letter-spacing: 1.2px !important; }
+    .insights-grid .stat-card i { font-size: 3.6rem !important; right: -8px !important; bottom: -8px !important; }
+
+    /* --- Dashboard: performance cards stacked, compact rows --- */
+    .analytics-grid:has(#best-sellers-list)::before {
+        content: 'PERFORMANCE METRICS';
+        font-size: 12px; font-weight: 700; letter-spacing: 1.2px; color: var(--text-light, #7d8da1);
+    }
+    .analytics-grid { grid-template-columns: minmax(0, 1fr) !important; gap: 12px !important; }
+    .chart-box { padding: 20px 22px !important; border-radius: 20px !important; }
+    .chart-box h3 { font-size: 1.15rem !important; margin-bottom: 16px !important; }
+    .chart-row { gap: 12px !important; margin-bottom: 14px !important; }
+    .chart-row span { width: 100px !important; font-size: .68rem !important; flex: 0 0 auto; }
+    .chart-qty { width: 30px !important; font-size: .72rem !important; }
+    .progress-bar { height: 8px !important; }
+
+    /* --- Generic list pages (Orders, Customers, Spoilage...): header row, stat cards, tabs --- */
+    main > :first-child > div:first-child > h1.brand-font { display: none; }   /* title is in the app bar */
+    main > .flex.justify-between.items-center { flex-wrap: wrap; gap: 12px; margin-bottom: 1.25rem !important; }
+    main > .flex.justify-between.items-center > div { min-width: 0; }
+    main > .flex.justify-between.items-center > .flex { width: 100%; flex-wrap: wrap; }
+    main > .flex.justify-between.items-center .relative { flex: 1 1 100%; }
+    .main-content input.w-80, .main-content .w-80 { width: 100% !important; }
+
+    /* stat cards: 2 per row, icon on top (like the app's summary cards) */
+    .analytics-grid:has(> .stat-card) { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 14px !important; margin-bottom: 1.5rem !important; }
+    .analytics-grid:has(> .stat-card) > .stat-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
+    .analytics-grid > .stat-card { flex-direction: column; align-items: flex-start !important; gap: 10px !important; padding: 16px !important; border-radius: 16px !important; }
+    .analytics-grid > .stat-card i { width: 42px !important; height: 42px !important; font-size: 1.1rem !important; border-radius: 12px !important; }
+    .analytics-grid > .stat-card h3 { font-size: 1.35rem !important; }
+    .analytics-grid > .stat-card p { font-size: .62rem !important; letter-spacing: .08em !important; }
+
+    /* channel tabs fill the row */
+    .channel-tabs { gap: 8px !important; margin-bottom: 1.25rem !important; }
+    .channel-tab { flex: 1 1 0; justify-content: center; padding: 12px 8px !important; font-size: .75rem !important; border-radius: 14px !important; }
+
+    /* list cards: tighter corners / header */
+    .list-card { border-radius: 20px !important; }
+    .list-card > div:first-child { padding: 16px 18px !important; }
+    .list-card > div:first-child.flex, .list-card > div:first-child[class*="justify-between"] { flex-wrap: wrap; gap: 12px; }
+    .list-card > div:first-child input { width: 100% !important; }
+    .list-card > div:first-child .relative { flex: 1 1 100%; }
+
+    /* --- Page title row (class added by header.php): title lives in the app bar, action buttons wrap below --- */
+    .bloom-page-title { display: none !important; }
+    .bloom-head-row { flex-wrap: wrap !important; gap: 12px !important; align-items: flex-start !important; margin-bottom: 1.25rem !important; }
+    .bloom-head-row > * { min-width: 0; }
+    .bloom-head-row > :not(:first-child) { flex: 1 1 100%; }
+    .bloom-head-row > a, .bloom-head-row > button,
+    .bloom-head-row > :not(:first-child) > a, .bloom-head-row > :not(:first-child) > button { width: 100%; justify-content: center; text-align: center; }
+
+    /* --- Other grids collapse sensibly --- */
+    .stats-row { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+    .promo-form-grid, .loyalty-form-grid, .catalog-form-grid,
+    .kiri-grid, .inv-meta-grid, .form-grid, .profile-grid, .bm-row {
+        grid-template-columns: minmax(0, 1fr) !important;
+    }
+    .pos-content { grid-template-columns: minmax(0, 1fr) !important; height: auto !important; }
+    .main-content [style*="grid-template-columns"] {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)) !important;
+    }
+    .main-content .grid[class*="grid-cols-"] {
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)) !important;
+    }
+}
+
+
+/* ---------- Tables become stacked cards (phones & small tablets) ----------
+   Each row turns into a rounded card; every cell shows "LABEL   value".
+   Labels come from the column headings (see bloomLabelTables() in header.php).
+   Add class="bloom-keep-table" to a table that must stay a normal table. */
+@media screen and (max-width: 1024px) {
+    .main-content table:not(.bloom-keep-table),
+    .main-content table:not(.bloom-keep-table) tbody,
+    .main-content table:not(.bloom-keep-table) tr,
+    .main-content table:not(.bloom-keep-table) td { display: block; width: 100% !important; min-width: 0 !important; box-sizing: border-box; }
+    .main-content table:not(.bloom-keep-table) thead { display: none; }
+    .main-content table:not(.bloom-keep-table) tbody { padding: 0; }
+    .main-content table:not(.bloom-keep-table) tbody tr {
+        background: var(--surface-alt, #fafafa);
+        border: 1px solid var(--border-color, #f0f0f0);
+        border-radius: 16px;
+        padding: 6px 14px;
+        margin-bottom: 12px;
+    }
+    .main-content table:not(.bloom-keep-table) tbody tr:last-child { margin-bottom: 0; }
+    .main-content table:not(.bloom-keep-table) td {
+        display: flex; align-items: center; justify-content: space-between; gap: 14px;
+        padding: 10px 0 !important; border: 0 !important; border-bottom: 1px solid var(--border-color, #f0f0f0) !important;
+        text-align: right; word-break: break-word;
+    }
+    .main-content table:not(.bloom-keep-table) td:last-child { border-bottom: 0 !important; }
+    .main-content table:not(.bloom-keep-table) td::before {
+        content: attr(data-label);
+        flex: 0 0 34%; max-width: 34%; text-align: left;
+        font-size: .6rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;
+        color: var(--text-light, #7d8da1);
+    }
+    .main-content table:not(.bloom-keep-table) td[data-label=""]::before,
+    .main-content table:not(.bloom-keep-table) td:not([data-label])::before { display: none; }
+    .main-content table:not(.bloom-keep-table) td[colspan] { justify-content: center; text-align: center; }
+    .main-content table:not(.bloom-keep-table) td > * { min-width: 0; }
+    /* first cell (usually the customer / item name) reads as the card title */
+    .main-content table:not(.bloom-keep-table) td:first-child { justify-content: flex-start; text-align: left; }
+    .main-content table:not(.bloom-keep-table) td:first-child::before { display: none; }
+    /* the cards sit directly on the page (no extra box around them) */
+    .main-content .list-card:has(table:not(.bloom-keep-table)) { background: transparent !important; border: 0 !important; box-shadow: none !important; overflow: visible !important; }
+    .main-content .list-card:has(table:not(.bloom-keep-table)) > div:first-child { background: transparent !important; border: 0 !important; padding: 0 0 12px !important; }
+    /* any other box that only wraps a table (e.g. .inventory-card) drops its own padding / frame too */
+    .main-content :has(> .overflow-x-auto > table:not(.bloom-keep-table)),
+    .main-content :has(> table:not(.bloom-keep-table)):not(.overflow-x-auto) { background: transparent !important; border: 0 !important; box-shadow: none !important; padding-left: 0 !important; padding-right: 0 !important; }
+    .main-content-area { padding-left: 0 !important; padding-right: 0 !important; }
+    /* cells with several pieces: label on its own line, value below, long text wraps */
+    .main-content table:not(.bloom-keep-table) td[data-stack]:not(:first-child) { display: block; text-align: left; }
+    .main-content table:not(.bloom-keep-table) td[data-stack]:not(:first-child)::before { display: block; max-width: none; margin-bottom: 6px; }
+    .main-content table:not(.bloom-keep-table) td { max-width: none !important; white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
+    .main-content .overflow-x-auto { overflow-x: visible !important; }
+}
+
+/* ---------- Summary cards 2-per-row + lighter padding (phones & small tablets) ---------- */
+@media screen and (max-width: 768px) {
+    .main-content .bloom-stat-grid[class][class] { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 12px !important; }
+    .bloom-stat-grid > * { padding: 14px 16px !important; border-radius: 16px !important; min-width: 0; }
+    .bloom-stat-grid > *:last-child:nth-child(odd) { grid-column: 1 / -1; }
+    /* big desktop padding on cards is wasted space on a phone */
+    .main-content .p-8, .main-content .p-10, .main-content .p-12, .main-content .p-14, .main-content .p-16 { padding: 1.1rem !important; }
+    .main-content [class*="rounded-[3"], .main-content [class*="rounded-[4"] { border-radius: 20px !important; }
+    .main-content .px-10, .main-content .px-12 { padding-left: 1.1rem !important; padding-right: 1.1rem !important; }
+}
+
+/* ---------- Phone ---------- */
+@media screen and (max-width: 768px) {
+    /* POS terminal: product grid 2 per row, compact boxes, search on its own line */
+    .pos-content { padding: 0 !important; gap: 14px !important; }
+    .product-grid-container, .cart-container { padding: 14px !important; border-radius: 16px !important; }
+    .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 10px !important; }
+    .pos-product-card { padding: 10px !important; border-radius: 12px !important; }
+    .pos-product-card img { height: 90px !important; }
+    .pos-product-card:hover { transform: none; }
+    .product-grid-container > .flex.justify-between { flex-wrap: wrap; gap: 10px; }
+    .product-grid-container input.w-64 { width: 100% !important; }
+}
+
+@media screen and (max-width: 640px) {
+    .main-content { padding: 70px 14px 16px !important; }
+
+    #notif-dropdown {
+        position: fixed !important; left: 12px; right: 12px; top: 120px;
+        width: auto !important; max-width: none;
+    }
+    .stats-row { grid-template-columns: minmax(0, 1fr) !important; }
+    .image-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; }
+
+
+    .main-content h1 { font-size: 1.6rem !important; line-height: 1.2; }
+    .main-content h2 { font-size: 1.3rem !important; }
+
+    /* Fixed-width panels / modals never exceed the screen */
+    .main-content [style*="width: 480px"], .main-content [style*="width:480px"],
+    .main-content [style*="width: 400px"], .main-content [style*="width:400px"],
+    .main-content [style*="width: 500px"], .main-content [style*="width:500px"],
+    .main-content [style*="width: 600px"], .main-content [style*="width:600px"] {
+        width: 100% !important; max-width: 100% !important;
+    }
+    .status-cell { min-width: 0 !important; }
+    .inv-totals { width: 100% !important; }
+
+    /* Easier tapping + stop iOS zoom-on-focus */
+    .main-content button, .main-content select, .main-content input[type="text"],
+    .main-content input[type="number"], .main-content input[type="email"],
+    .main-content input[type="password"], .main-content input[type="date"] { min-height: 40px; }
+    input, select, textarea { font-size: 16px; }
+    #branch-selector { font-size: 12px; min-height: 36px; }
+}
+
+/* Very small phones */
+@media screen and (max-width: 380px) {
+    .main-content { padding-left: 10px !important; padding-right: 10px !important; }
+    .kiri-topbar .profile-link .text-right { display: none; }  /* avatar only, name would not fit */
+    .image-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+}
+
+
+/* =====================================================================
+   CARD-STYLE PAGES (phones + tablets, up to 1024px)
+   Inventory, Fraud Activity Log and Event Organizer get compact cards.
+   ===================================================================== */
+@media screen and (max-width: 1024px) {
+
+    /* ---------- Product Inventory: 2 compact cards per row ---------- */
+    .main-content .inventory-card { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; }
+    .main-content .inventory-card .overflow-x-auto { overflow: visible !important; }
+    .main-content .inventory-card table:not(.bloom-keep-table),
+    .main-content .inventory-card table:not(.bloom-keep-table) tbody { display: block !important; width: 100% !important; min-width: 0 !important; }
+    .main-content .inventory-card table:not(.bloom-keep-table) thead { display: none !important; }
+    .main-content .inventory-card table:not(.bloom-keep-table) tbody { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 0; }
+    .main-content .inventory-card table:not(.bloom-keep-table) tbody tr {
+        display: flex !important; flex-direction: column; gap: 4px; width: auto !important; min-width: 0;
+        margin: 0 !important; padding: 10px !important; border-radius: 16px;
+        background: var(--surface-alt, #fafafa); border: 1px solid var(--border-color, #f0f0f0);
+    }
+    .main-content .inventory-card table:not(.bloom-keep-table) td {
+        display: block !important; width: 100% !important; min-width: 0 !important; padding: 0 !important;
+        border: 0 !important; text-align: left !important; white-space: normal !important; overflow: visible !important;
+    }
+    .main-content .inventory-card table:not(.bloom-keep-table) td::before { display: none !important; }
+    .main-content .inventory-card td .product-img { width: 100% !important; height: 110px !important; object-fit: cover; border-radius: 12px; display: block; }
+    .main-content .inventory-card td .product-name { font-size: .88rem; font-weight: 800; line-height: 1.25; margin-top: 4px; word-break: break-word; }
+    .main-content .inventory-card td.col-scan svg { display: block !important; width: 100% !important; height: auto !important; max-height: 44px; }  /* barcode shrinks to the card width (its viewBox keeps the proportions) */
+    .main-content .inventory-card td.col-scan .code-text { font-size: .62rem; word-break: break-all; }
+    .main-content .inventory-card td[data-label="Valuation"] { font-size: 1rem; }
+    .main-content .inventory-card td[data-label="Quantity"] { font-size: .8rem; color: var(--text-light); }
+    .main-content .inventory-card td[data-label="Status"] { margin-top: 2px; }
+    .main-content .inventory-card table:not(.bloom-keep-table) td.col-ops {
+        display: flex !important; justify-content: space-around; gap: 6px;
+        margin-top: 6px; padding-top: 8px !important; border-top: 1px solid var(--border-color, #f0f0f0) !important;
+    }
+
+    /* ---------- Fraud Activity Log: 2 compact account cards per row ---------- */
+    #fraudAnalyticsGrid[style] { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 12px !important; }
+    #fraudAnalyticsGrid .fraud-card { padding: 14px !important; border-radius: 20px !important; min-width: 0; display: flex; flex-direction: column; }
+    #fraudAnalyticsGrid .fraud-card > div:first-child { gap: 12px !important; margin-bottom: 12px !important; }
+    #fraudAnalyticsGrid .fraud-card h3 { font-size: 1.05rem !important; line-height: 1.2; word-break: break-word; }
+    #fraudAnalyticsGrid .fraud-card p { word-break: break-word; }
+    #fraudAnalyticsGrid .fraud-card .font-mono { word-break: break-all; font-size: .6rem; }
+    #fraudAnalyticsGrid .fraud-card .risk-badge { padding: 4px 9px; font-size: .56rem; letter-spacing: .5px; }
+    #fraudAnalyticsGrid .fraud-card .cat-chip { white-space: normal; font-size: .58rem; padding: 3px 8px; }
+    #fraudAnalyticsGrid .fraud-card .score-block { min-width: 0 !important; }
+    #fraudAnalyticsGrid .fraud-card [style*="max-width: 420px"],
+    #fraudAnalyticsGrid .fraud-card [style*="max-width: 260px"] { max-width: 100% !important; }
+    #fraudAnalyticsGrid .fraud-card .audit-trail-btn { margin-top: auto; width: 100%; padding: 10px !important; box-sizing: border-box; text-align: left; }
+    #fraudAnalyticsGrid .fraud-card .audit-trail-btn > span.text-xs {
+        display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+    }
+
+    /* ---------- Event Organizer & Reservation: tidy cards ---------- */
+    #reservationsGrid[style] { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 14px !important; }
+    #reservationsGrid > div { padding: 1.25rem 1rem !important; border-radius: 22px !important; min-width: 0; box-sizing: border-box; }
+    #reservationsGrid > div > div[style*="margin:-2.5rem"] { margin: -1.25rem -1rem 12px -1rem !important; height: 150px !important; border-radius: 22px 22px 0 0 !important; }
+    #reservationsGrid .brand-font { font-size: 1.3rem !important; word-break: break-word; }
+    #reservationsGrid input, #reservationsGrid select { min-width: 0 !important; box-sizing: border-box; }
+    #reservationsGrid input[id^="payAmount_"] { flex: 1 1 0 !important; width: auto !important; }
+    #reservationsGrid select[id^="payMethod_"] { flex: 0 0 92px !important; width: 92px !important; }
+    #reservationsGrid button { min-height: 40px; }
+}
+
+/* Event Organizer: one column on phones (cards carry a lot of text and a payment form) */
+@media screen and (max-width: 640px) {
+    #reservationsGrid[style] { grid-template-columns: minmax(0, 1fr) !important; }
+}
+
+
+/* =====================================================================
+   ALL table-cards (Suppliers, Orders, Customers, Delivery...) -> 2 per row
+   Inside a narrow card the label sits above its value so nothing is squeezed.
+   ===================================================================== */
+@media screen and (max-width: 1024px) {
+    .main-content table:not(.bloom-keep-table) tbody { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+    .main-content table:not(.bloom-keep-table) tbody tr { margin-bottom: 0 !important; padding: 10px 12px !important; min-width: 0; }
+    .main-content table:not(.bloom-keep-table) tbody tr:has(> td[colspan]) { grid-column: 1 / -1; }   /* "No data" / loading rows stay full width */
+    .main-content table:not(.bloom-keep-table) tbody td { display: block !important; text-align: left !important; padding: 8px 0 !important; }
+    .main-content table:not(.bloom-keep-table) tbody td::before { display: block; max-width: none; flex: none; margin-bottom: 3px; }
+    .main-content table:not(.bloom-keep-table) tbody td[colspan] { text-align: center !important; }
+    .main-content table:not(.bloom-keep-table) tbody td:first-child { font-weight: 700; }
+}
+
+/* Suppliers page: its own container already adds 24px side padding on top of the page padding */
+@media screen and (max-width: 1024px) {
+    .main-content .supplier-container { padding-left: 0 !important; padding-right: 0 !important; }
+}
+
+
+/* =====================================================================
+   PAGE FIXES (phones + tablets): Promos, Freshness, Manage Accounts, POS
+   ===================================================================== */
+@media screen and (max-width: 1024px) {
+
+    /* ---------- Promos & Discounts: 2 compact voucher cards per row ---------- */
+    .main-content .promos-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; gap: 12px !important; }
+    .main-content .promos-grid .promos-status { padding: 30px 12px !important; }
+    .main-content .promo-card { padding: 16px 12px !important; border-radius: 22px !important; min-width: 0; }
+    .main-content .promo-delete { top: 10px; right: 12px; font-size: .85rem; }
+    .main-content .promo-eyebrow { font-size: .52rem; letter-spacing: 1.5px; margin: 6px 14px 10px; line-height: 1.4; }
+    .main-content .promo-code { font-size: 1.5rem; word-break: break-word; }
+    .main-content .promo-amount { font-size: 1.3rem; margin: 10px 0; flex-wrap: wrap; }
+    .main-content .promo-amount small { font-size: .65rem; }
+    .main-content .promo-expiry { font-size: .6rem; }
+    .main-content .promo-cost { font-size: .58rem; padding: 5px 10px; letter-spacing: .5px; margin-top: 10px; }
+    .main-content .promo-setcost { font-size: .58rem; padding: 6px 10px; margin-top: 10px; }
+
+    /* ---------- Freshness: stack the panels, tidy the cards ---------- */
+    .main-content .grid.lg\:grid-cols-12:has(#freshnessData) { grid-template-columns: minmax(0, 1fr) !important; }
+    .main-content .freshness-container { padding: 0 !important; }
+    .main-content .table-container:has(table:not(.bloom-keep-table)) { background: transparent !important; border: 0 !important; box-shadow: none !important; overflow: visible !important; border-radius: 0 !important; }
+    .main-content .table-container:has(table:not(.bloom-keep-table)) > div:first-child { background: transparent !important; border: 0 !important; padding: 0 0 12px !important; flex-wrap: wrap; gap: 4px 12px; }
+    .main-content #freshnessData td:first-child { font-size: .95rem; }
+    .main-content #freshnessData td button, .main-content #freshnessData td a { max-width: 100%; }
+    .main-content .ai-card-premium { padding: 1.5rem !important; border-radius: 26px !important; }
+    .main-content .ai-card-premium h5 { font-size: 1.6rem !important; }
+    .main-content .ai-card-premium .mt-8 { margin-top: 1.25rem !important; padding: 1rem !important; }
+    .main-content [class*="rounded-[35px]"].p-10 { padding: 1.5rem !important; border-radius: 26px !important; }
+    .main-content [class*="rounded-[35px]"] .text-6xl { font-size: 2.6rem !important; }
+
+    /* ---------- Manage Accounts: Register form first, Active Employees under it ---------- */
+    .main-content .grid.lg\:grid-cols-3:has(.form-section-title) { grid-template-columns: minmax(0, 1fr) !important; }
+    /* the employee list keeps its normal table look (scrolls sideways if it must) */
+    .main-content .overflow-x-auto:has(> table.bloom-keep-table) { overflow-x: auto !important; -webkit-overflow-scrolling: touch; }
+    .main-content table.bloom-keep-table:not(.inv-items) { min-width: 460px; }
+
+    /* ---------- POS Terminal: Current Order first, products below ---------- */
+    .main-content .pos-content .cart-container { order: -1; }
+    .main-content .pos-content .cart-items { max-height: 230px; margin-bottom: 14px; }
+}
+@media screen and (max-width: 640px) {
+    .main-content .promo-code { font-size: 1.25rem; }
+    .main-content table.bloom-keep-table:not(.inv-items) { min-width: 0; width: 100%; }
+    .main-content table.bloom-keep-table:not(.inv-items) th, .main-content table.bloom-keep-table:not(.inv-items) td { padding: 12px 8px !important; }
+    .main-content table.bloom-keep-table:not(.inv-items) th { font-size: .58rem !important; letter-spacing: .04em !important; }
+    .main-content table.bloom-keep-table:not(.inv-items) td { font-size: .8rem; word-break: normal !important; overflow-wrap: normal; }
+    .main-content table.bloom-keep-table:not(.inv-items) td:nth-child(2), .main-content table.bloom-keep-table:not(.inv-items) td:nth-child(3) { white-space: nowrap !important; }
+    .main-content table.bloom-keep-table:not(.inv-items) td span { white-space: nowrap; padding-left: 8px; padding-right: 8px; letter-spacing: .04em; }
+    .main-content table.bloom-keep-table:not(.inv-items) td:first-child, .main-content table.bloom-keep-table:not(.inv-items) th:first-child { padding-left: 14px !important; }
+    .main-content table.bloom-keep-table:not(.inv-items) td:last-child, .main-content table.bloom-keep-table:not(.inv-items) th:last-child { padding-right: 14px !important; }
+}
+
+/* POS: the "Cart is empty" message does not need a huge gap on small screens */
+@media screen and (max-width: 1024px) {
+    .main-content .pos-content .cart-items .py-20 { padding-top: 24px !important; padding-bottom: 24px !important; }
+}
+
+
+/* =====================================================================
+   RECEIPT (invoice.php): always the same "paper" receipt as on desktop.
+   Only sizes shrink; the arrangement does not change.
+   ===================================================================== */
+@media screen and (max-width: 1024px) {
+    .main-content #invoiceCard { background: #fff !important; border: 1px solid #f0f0f0 !important; padding: 2rem !important; box-sizing: border-box; }
+    .main-content #invoiceCard .inv-head { flex-direction: row !important; gap: .75rem; }
+    .main-content #invoiceCard .inv-brand { min-width: 0; }
+    .main-content #invoiceCard .inv-brand .info-value { word-break: break-all; }
+    .main-content .invoice-content { padding-left: 0 !important; padding-right: 0 !important; }
+    .main-content #invoiceCard .inv-num { text-align: right !important; flex-shrink: 0; }
+    .main-content #invoiceCard .inv-meta-grid { grid-template-columns: 1fr 1fr !important; }
+    .main-content #invoiceCard .inv-totals { width: 320px !important; max-width: 100% !important; }
+}
+@media screen and (max-width: 640px) {
+    .main-content #invoiceCard { padding: 1.25rem !important; border-radius: 22px; }
+    .main-content #invoiceCard .inv-head { margin-bottom: 1.5rem; padding-bottom: 1.5rem; }
+    .main-content #invoiceCard .inv-brand-name { font-size: 1.1rem; white-space: nowrap; }
+    .main-content #invoiceCard .info-label { letter-spacing: .6px; }
+    .main-content #invoiceCard .inv-num h2 { font-size: 1.3rem !important; }
+    .main-content #invoiceCard .badge { padding: 6px 10px; letter-spacing: .8px; font-size: .58rem; }
+    .main-content #invoiceCard .inv-meta-grid { gap: 1rem; margin-bottom: 1.5rem; }
+    .main-content #invoiceCard table.inv-items th, .main-content #invoiceCard table.inv-items td { padding: 10px 6px !important; font-size: .8rem; }
+    .main-content #invoiceCard .watermark, .main-content #invoiceCard #invoiceWatermark { font-size: 3.5rem; }
+}
+
+/* Stat cards whose icon sits inside an .icon-box (POS sales cards): style the BOX once, keep the icon plain inside it.
+   (The rule above targets a bare <i>; applied here it made a box inside a box.) */
+@media screen and (max-width: 1024px) {
+    .analytics-grid > .stat-card .icon-box { width: 44px !important; height: 44px !important; border-radius: 12px !important; font-size: 1.1rem !important; flex-shrink: 0; }
+    .analytics-grid > .stat-card .icon-box i { width: auto !important; height: auto !important; border-radius: 0 !important; font-size: inherit !important; background: none !important; display: inline-block; line-height: 1; }
+}

@@ -46,6 +46,8 @@ $cart_count = isset($_SESSION['cart']) ? array_sum($_SESSION['cart']) : 0;
     <style>
         body { font-family: 'Inter', sans-serif; background-color: #f4f4f7; }
     </style>
+    <!-- Responsive layer for phones/tablets (customer pages) -->
+    <link rel="stylesheet" href="../assets/css/bloom-responsive-customer.css?v=<?php echo @filemtime(__DIR__ . '/../assets/css/bloom-responsive-customer.css') ?: 1; ?>">
 </head>
 <body>
 

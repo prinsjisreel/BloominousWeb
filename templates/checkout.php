@@ -70,6 +70,18 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
     <script src="../assets/script/device_fingerprint.js"></script>
     <!-- GCash / Maya (PayMongo) client helper -->
     <script src="../assets/script/online_payment.js"></script>
+    <!-- Restriction notice + appeal link (same flow as BloominousApp).
+         It only draws the notice + appeal link into #restrictionNotice. This
+         page locks the payment dropdown and the place-order button itself
+         (updatePaymentAvailability), so lockSelectors stays empty to avoid
+         two scripts fighting over the same buttons. -->
+    <script>
+        window.BLOOM_APPEAL_CONFIG = {
+            mount: '#restrictionNotice',
+            lockSelectors: []
+        };
+    </script>
+    <script src="../assets/script/restriction_appeal.js"></script>
     <script>
         // SAFETY NET: if online_payment.js fails to load (missing file, wrong
         // path, 404 on the server), the page must NOT crash. Without this, the
@@ -93,12 +105,12 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
     
     <style>
         :root {
-            --primary: #7B79F2;
-            --primary-light: #eef2ff;
-            --text-main: #363949;
-            --text-muted: #7d8da1;
+            --primary: #f97316;
+            --primary-light: #fff7ed;
+            --text-main: #1f2937;
+            --text-muted: #6b7280;
             --white: #ffffff;
-            --bg: #fcfaff;
+            --bg: #fcf9f2;
         }
         body { 
             font-family: 'Poppins', sans-serif; 
@@ -110,17 +122,18 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             backdrop-filter: blur(10px);
             border-bottom: 1px solid rgba(255, 255, 255, 0.3);
         }
+        /* Inline SVG fallback for items that have no photo saved in the cart */
         .checkout-container { 
             max-width: 1100px; 
             margin: 0 auto; 
-            padding: 60px 20px; 
+            padding: 40px 20px 60px; 
         }
         .card { 
             background: var(--white); 
-            border-radius: 35px; 
-            padding: 36px 40px; 
-            box-shadow: 0 20px 50px rgba(123, 121, 242, 0.05); 
-            border: 1px solid #f0f2f5; 
+            border-radius: 16px; 
+            padding: 28px 30px; 
+            box-shadow: 0 4px 16px rgba(0, 0, 0, 0.03); 
+            border: 1px solid #f1ede4; 
         }
         .section-title {
             font-size: 11px;
@@ -160,7 +173,7 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         }
         .form-fieldset-input:focus {
             border-color: var(--primary);
-            box-shadow: 0 0 0 3px rgba(123, 121, 242, 0.1);
+            box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.1);
         }
         .form-fieldset-input.input-error {
             border-color: #ff5b5b;
@@ -222,24 +235,24 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             border-bottom: 1px solid #f1f5f9;
         }
         .suggestion-item:last-child { border-bottom: none; }
-        .suggestion-item:hover { background: #f8faff; }
+        .suggestion-item:hover { background: #fffdf8; }
 
         .btn-checkout {
             width: 100%;
             padding: 20px;
             background: var(--primary);
             color: #fff;
-            border-radius: 25px;
+            border-radius: 14px;
             font-weight: 800;
             text-transform: uppercase;
             letter-spacing: 2px;
             transition: 0.3s;
-            box-shadow: 0 15px 30px rgba(123, 121, 242, 0.2);
+            box-shadow: 0 8px 20px rgba(249, 115, 22, 0.2);
         }
         .btn-checkout:hover {
-            background: #5a58d1;
-            transform: translateY(-5px);
-            box-shadow: 0 20px 40px rgba(123, 121, 242, 0.3);
+            background: #ea580c;
+            transform: translateY(-2px);
+            box-shadow: 0 12px 28px rgba(249, 115, 22, 0.3);
         }
         .btn-checkout:disabled {
             background: #ccc;
@@ -252,9 +265,19 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             justify-content: space-between;
             align-items: center;
             padding: 15px 0;
-            border-bottom: 1px dashed #eee;
+            border-bottom: 1px dashed #f3e8d6;
+            gap: 12px;
         }
         .order-item:last-child { border-bottom: none; }
+        .order-thumb {
+            width: 64px;
+            height: 64px;
+            border-radius: 12px;
+            object-fit: cover;
+            background: #f3efe8;
+            border: 1px solid #f1ede4;
+            flex-shrink: 0;
+        }
 
         .qty-btn:disabled {
             opacity: 0.4;
@@ -284,52 +307,101 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             cursor: not-allowed;
             opacity: 0.6;
         }
+
+        /* ---- Delivery Date & Time (same look rules as the rest of the form) ---- */
+        .schedule-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 12px;
+        }
+        .schedule-mode-btn, .slot-btn {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 14px 12px;
+            border-radius: 16px;
+            border: 2px solid #eef0f6;
+            background: var(--white);
+            color: var(--text-muted);
+            font-weight: 800;
+            font-size: 12px;
+            line-height: 1.3;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+        .slot-btn { font-size: 11px; padding: 12px 8px; }
+        .schedule-mode-btn:hover:not(:disabled), .slot-btn:hover:not(:disabled) {
+            border-color: var(--primary);
+            color: var(--primary);
+        }
+        .schedule-mode-btn.active, .slot-btn.active {
+            border-color: var(--primary);
+            background: var(--primary-light);
+            color: var(--primary);
+        }
+        .slot-btn:disabled {
+            opacity: 0.45;
+            cursor: not-allowed;
+            text-decoration: line-through;
+        }
+
+        /* ---------- Saved addresses (address book) ---------- */
+        .addr-book-btn { display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 999px; border: 1px solid #fed7aa; background: #fff7ed; color: #f97316; font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .1em; cursor: pointer; transition: .2s; }
+        .addr-book-btn:hover { background: #ffedd5; }
+        .addr-count { background: #f97316; color: #fff; border-radius: 999px; font-size: 9px; padding: 1px 7px; }
+        .addr-card { border: 1.5px solid #f1ede4; border-radius: 14px; padding: 14px 16px; background: #fff; }
+        .addr-card.active { border-color: #f97316; background: #fffaf5; }
+        .addr-name { font-weight: 800; font-size: .85rem; color: #1f2937; }
+        .addr-text { font-size: .75rem; color: #6b7280; margin-top: 4px; line-height: 1.5; word-break: break-word; }
+        .addr-badge { display: inline-block; background: #f97316; color: #fff; font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; padding: 2px 7px; border-radius: 5px; margin-left: 6px; }
+        .addr-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+        .addr-actions button { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; padding: 7px 12px; border-radius: 9px; border: 1px solid #f1ede4; background: #fff; color: #6b7280; cursor: pointer; }
+        .addr-actions button:hover { border-color: #f97316; color: #f97316; }
+        .addr-actions button.primary { background: #f97316; border-color: #f97316; color: #fff; }
+        .addr-actions button.primary:hover { background: #ea580c; color: #fff; }
+        .addr-actions button.danger:hover { border-color: #ef4444; color: #ef4444; }
     </style>
+    <!-- Responsive layer for phones/tablets (customer pages) -->
+    <link rel="stylesheet" href="../assets/css/bloom-responsive-customer.css?v=<?php echo @filemtime(__DIR__ . '/../assets/css/bloom-responsive-customer.css') ?: 1; ?>">
 </head>
 <body>
-<nav class="glass-nav py-5 sticky top-0 z-50">
-    <div class="max-w-7xl mx-auto px-6 flex justify-between items-center">
-        <div class="flex items-center gap-2">
+<nav id="shopNav" class="bg-white py-4 shadow-sm sticky top-0 z-50">
+    <div class="shop-nav-inner max-w-7xl mx-auto px-4 flex justify-between items-center">
+        <a href="landing_page.php" class="flex items-center gap-2">
             <img src="../assets/images/asset.jpg" alt="BLOOM" class="h-8 object-contain">
-            <h1 class="text-xl font-black italic tracking-tighter text-[#363949] hidden sm:block">BLOOM</h1>
-        </div>
-        <div class="flex items-center gap-8 text-[11px] font-extrabold uppercase tracking-[2px] text-gray-400">
-            <a href="shop.php" class="hover:text-[#7B79F2] transition-colors">Shop</a>
-            <a href="my_orders.php" class="hover:text-[#7B79F2] transition-colors">My Orders</a>
-            <a href="../logout.php" class="text-red-400 hover:text-red-600 transition-colors">Logout</a>
+            <h1 class="text-xl font-black italic tracking-tighter text-orange-500">BLOOM</h1>
+        </a>
+        <div class="flex items-center gap-6">
+            <a href="shop.php" class="text-gray-400 font-bold text-xs uppercase tracking-widest hover:text-orange-500">Shop</a>
+            <a href="my_orders.php" class="text-gray-400 font-bold text-xs uppercase tracking-widest hover:text-orange-500">My Orders</a>
+            <a href="../logout.php" class="text-red-400 font-bold text-xs uppercase tracking-widest">Logout</a>
         </div>
     </div>
 </nav>
 
 <div class="checkout-container">
-    <!-- Soft Restriction Notice Banner (switches to "Identity Verified" after OTP, like the app) -->
-    <div id="restrictionBannerNotice" class="hidden w-full mb-8 bg-amber-50 border border-amber-200 text-amber-800 p-5 rounded-3xl flex items-center gap-4 shadow-sm">
-        <div class="w-10 h-10 bg-amber-100 rounded-full flex items-center justify-center text-amber-600 flex-shrink-0 text-lg">
-            <i class="fa-solid fa-triangle-exclamation" id="restrictionBannerIcon"></i>
-        </div>
-        <div>
-            <h4 class="font-black uppercase text-xs tracking-wider" id="restrictionBannerTitle">Account Soft Restriction Active</h4>
-            <p class="text-xs font-semibold opacity-90 mt-0.5" id="restrictionBannerMessage">This account was restricted for 30 days due to behavioral tracking flags.</p>
-        </div>
-    </div>
+    <!-- Restriction notice + "Appeal this restriction" link (drawn by restriction_appeal.js) -->
+    <div id="restrictionNotice" class="mb-8"></div>
 
     <!-- Unpaid GCash/Maya Order Notice (shown when an order was created but not yet paid) -->
-    <div id="pendingPaymentNotice" class="hidden w-full mb-8 bg-[#eef2ff] border border-[#d9dcff] text-[#363949] p-5 rounded-3xl flex flex-col sm:flex-row sm:items-center gap-4 shadow-sm">
-        <div class="w-10 h-10 bg-white rounded-full flex items-center justify-center text-[#7B79F2] flex-shrink-0 text-lg">
+    <div id="pendingPaymentNotice" class="hidden w-full mb-8 bg-[#fff7ed] border border-[#fed7aa] text-[#1f2937] p-5 rounded-3xl flex flex-col sm:flex-row sm:items-center gap-4 shadow-sm">
+        <div class="w-10 h-10 bg-white rounded-full flex items-center justify-center text-[#f97316] flex-shrink-0 text-lg">
             <i class="fa-solid fa-wallet"></i>
         </div>
         <div class="flex-1">
             <h4 class="font-black uppercase text-xs tracking-wider">Order Awaiting Payment</h4>
-            <p class="text-xs font-semibold text-[#7d8da1] mt-0.5" id="pendingPaymentMessage">Your order was created but not yet paid. Continue with GCash or Maya to complete it.</p>
+            <p class="text-xs font-semibold text-[#6b7280] mt-0.5" id="pendingPaymentMessage">Your order was created but not yet paid. Continue with GCash or Maya to complete it.</p>
         </div>
         <button type="button" id="discardPendingBtn" class="text-[10px] font-black uppercase tracking-widest text-gray-400 hover:text-red-500 transition-colors">
             Start a new order
         </button>
     </div>
 
-    <div class="mb-12">
-        <h2 class="text-4xl font-black text-[#363949] uppercase tracking-tighter">Checkout</h2>
-        <p class="text-[#7d8da1] font-medium mt-2">Complete your order and bring beauty home</p>
+    <div class="mb-8">
+        <h2 class="text-3xl font-extrabold text-[#1f2937] uppercase tracking-tight">Checkout</h2>
+        <p class="text-[#6b7280] font-medium mt-2">Complete your order and bring beauty home</p>
     </div>
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-10">
         <!-- Delivery Details (same section order as the app's DeliveryDetailsPage) -->
@@ -356,8 +428,8 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                 <h3 class="section-title">Gift Checkout</h3>
                 <label class="flex items-center justify-between gap-4 cursor-pointer">
                     <div>
-                        <p class="text-sm font-bold text-[#363949]"><i class="fa-solid fa-gift text-pink-500 mr-1"></i> Send this order as a gift</p>
-                        <p id="giftSubtitle" class="text-[11px] text-[#7d8da1] font-medium mt-1">Recipient contact details will be kept secure.</p>
+                        <p class="text-sm font-bold text-[#1f2937]"><i class="fa-solid fa-gift text-pink-500 mr-1"></i> Send this order as a gift</p>
+                        <p id="giftSubtitle" class="text-[11px] text-[#6b7280] font-medium mt-1">Recipient contact details will be kept secure.</p>
                     </div>
                     <span class="switch">
                         <input type="checkbox" id="isGiftCheckbox">
@@ -368,7 +440,13 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
 
             <!-- 3. Delivery Location -->
             <div class="card">
-                <h3 class="section-title">Delivery Location</h3>
+                <div class="flex items-center justify-between gap-3 flex-wrap mb-[22px]">
+                    <h3 class="section-title !mb-0">Delivery Location</h3>
+                    <!-- Same address book as the app: customers/{uid}/addresses -->
+                    <button type="button" id="openAddressBookBtn" class="addr-book-btn">
+                        <i class="fa-regular fa-address-book"></i> Saved addresses <span id="addressCountBadge" class="addr-count hidden">0</span>
+                    </button>
+                </div>
 
                 <!-- Original location picker: opens the Region / Province / City / Barangay popup -->
                 <div class="form-group-fieldset">
@@ -382,14 +460,9 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                 </div>
 
                 <div class="form-group-fieldset">
-                    <label class="field-label" for="postalCode">Postal Code</label>
-                    <input type="text" id="postalCode" class="form-fieldset-input" placeholder="e.g. 3019" inputmode="numeric" maxlength="4">
-                </div>
-
-                <div class="form-group-fieldset">
                     <label class="field-label" for="street" id="streetLabel">Street Name, Building, House No.</label>
                     <textarea id="street" rows="2" class="form-fieldset-input resize-none pr-12" placeholder="e.g., 64 Lias Road" autocomplete="off"></textarea>
-                    <span id="streetSpinner" class="hidden absolute right-4 top-4 text-[#7B79F2]"><i class="fa-solid fa-spinner fa-spin"></i></span>
+                    <span id="streetSpinner" class="hidden absolute right-4 top-4 text-[#f97316]"><i class="fa-solid fa-spinner fa-spin"></i></span>
                 </div>
                 <div id="streetSuggestions" class="hidden suggestion-list"></div>
 
@@ -399,7 +472,7 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
 
                 <!-- Route map: branch -> delivery destination -->
                 <div id="mapPlaceholder" class="map-box bg-slate-50 flex flex-col items-center justify-center gap-2 text-gray-400">
-                    <i class="fa-solid fa-map-location-dot text-4xl text-[#7B79F2]/40"></i>
+                    <i class="fa-solid fa-map-location-dot text-4xl text-[#f97316]/40"></i>
                     <span id="mapPlaceholderText" class="text-xs font-bold text-center px-6">Your delivery route will appear here</span>
                 </div>
                 <div id="map-canvas" class="map-box hidden"></div>
@@ -407,8 +480,8 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                 <div id="nearestBranchCard" class="hidden mt-4 p-4 rounded-2xl bg-blue-50/60 border border-blue-100 flex items-center gap-3">
                     <i class="fa-solid fa-store text-blue-500"></i>
                     <div>
-                        <p id="nearestBranchName" class="text-sm font-bold text-[#363949]"></p>
-                        <p id="nearestBranchDistance" class="text-[11px] font-semibold text-[#7d8da1]"></p>
+                        <p id="nearestBranchName" class="text-sm font-bold text-[#1f2937]"></p>
+                        <p id="nearestBranchDistance" class="text-[11px] font-semibold text-[#6b7280]"></p>
                     </div>
                 </div>
 
@@ -421,9 +494,22 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                     </div>
                 </div>
 
-                <button type="button" id="getLocationBtn" class="mt-4 px-5 py-3 bg-[#7B79F2] text-white rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-[#5a58d1] transition-all flex items-center gap-2 shadow-sm disabled:opacity-60 disabled:cursor-wait">
+                <button type="button" id="getLocationBtn" class="mt-4 px-5 py-3 bg-[#f97316] text-white rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-[#ea580c] transition-all flex items-center gap-2 shadow-sm disabled:opacity-60 disabled:cursor-wait">
                     <i class="fa-solid fa-location-crosshairs text-xs"></i> Get Current Location
                 </button>
+
+                <!-- Save for next time (ticked by default for a first address) -->
+                <label id="saveAddressRow" class="mt-5 flex items-center gap-3 cursor-pointer text-[12px] font-semibold text-[#1f2937]">
+                    <input type="checkbox" id="saveAddressCheckbox" class="w-4 h-4" style="accent-color:#f97316;">
+                    <span id="saveAddressLabel">Save this address for next time</span>
+                </label>
+                <div id="editingAddressRow" class="hidden mt-5 p-4 rounded-2xl bg-orange-50 border border-orange-100 flex items-center justify-between gap-3 flex-wrap">
+                    <p class="text-[11px] font-bold text-[#1f2937] m-0"><i class="fa-solid fa-pen text-orange-500 mr-1"></i> You are editing a saved address.</p>
+                    <div class="flex gap-2">
+                        <button type="button" id="cancelEditAddressBtn" class="px-4 py-2 rounded-xl border border-gray-200 bg-white text-[10px] font-black uppercase tracking-widest text-gray-500">Cancel</button>
+                        <button type="button" id="updateSavedAddressBtn" class="px-4 py-2 rounded-xl bg-[#f97316] text-white text-[10px] font-black uppercase tracking-widest">Update saved address</button>
+                    </div>
+                </div>
             </div>
 
             <!-- 4. Order Notes -->
@@ -432,6 +518,43 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                 <div class="form-group-fieldset !mb-0">
                     <label class="field-label" for="orderNotes">Specific instructions (Optional)</label>
                     <textarea id="orderNotes" rows="3" maxlength="500" class="form-fieldset-input resize-none" placeholder="e.g., Leave at the guardhouse, call upon arrival"></textarea>
+                </div>
+            </div>
+
+            <!-- 4b. Delivery Date & Time — same choices and rules as the app:
+                 "As soon as possible" or a date + one of five 2-hour windows,
+                 at least 3 hours ahead and at most 30 days ahead (Manila time). -->
+            <div class="card" id="deliveryScheduleCard">
+                <h3 class="section-title">Delivery Date &amp; Time</h3>
+                <div class="schedule-grid mb-4">
+                    <button type="button" id="scheduleAsapBtn" class="schedule-mode-btn active">
+                        <i class="fa-solid fa-bolt"></i> As soon as possible
+                    </button>
+                    <button type="button" id="scheduleLaterBtn" class="schedule-mode-btn">
+                        <i class="fa-regular fa-calendar"></i> Pick date &amp; time
+                    </button>
+                </div>
+                <p id="scheduleAsapHint" class="text-[11px] text-[#6b7280] font-semibold leading-relaxed">
+                    We will prepare and deliver your flowers as soon as we can.
+                </p>
+                <!-- ASAP only: an optional exact "deliver by" time today -->
+                <div id="asapTimeWrap" class="mt-4">
+                    <div class="form-group-fieldset">
+                        <label class="field-label" for="asapTime">Deliver by (required, today)</label>
+                        <input type="time" id="asapTime" class="form-fieldset-input" step="900">
+                    </div>
+                    <div class="flex items-center justify-between gap-3 -mt-2">
+                        <p id="asapTimeMessage" class="text-[11px] text-[#6b7280] font-semibold leading-relaxed m-0"></p>
+                    </div>
+                </div>
+                <div id="schedulePicker" class="hidden">
+                    <div class="form-group-fieldset">
+                        <label class="field-label" for="scheduleDate">Delivery date</label>
+                        <input type="date" id="scheduleDate" class="form-fieldset-input">
+                    </div>
+                    <p class="text-[10px] text-gray-400 font-black uppercase tracking-widest mb-3">Time window</p>
+                    <div id="scheduleSlots" class="schedule-grid"></div>
+                    <p id="scheduleMessage" class="text-[11px] text-[#6b7280] font-semibold leading-relaxed mt-4"></p>
                 </div>
             </div>
 
@@ -447,11 +570,11 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                     </select>
                     <span class="select-chevron"><i class="fa-solid fa-chevron-down"></i></span>
                 </div>
-                <div id="onlinePaymentHint" class="-mt-3 p-4 rounded-2xl bg-[#f8faff] border border-gray-100 flex items-start gap-3">
-                    <i class="fa-solid fa-shield-halved text-[#7B79F2] mt-0.5"></i>
-                    <p class="text-[11px] text-[#7d8da1] font-semibold leading-relaxed">
+                <div id="onlinePaymentHint" class="-mt-3 p-4 rounded-2xl bg-[#fffdf8] border border-gray-100 flex items-start gap-3">
+                    <i class="fa-solid fa-shield-halved text-[#f97316] mt-0.5"></i>
+                    <p class="text-[11px] text-[#6b7280] font-semibold leading-relaxed">
                         After placing your order, you'll be taken to PayMongo's secure page to approve the payment in your
-                        <span id="onlinePaymentHintWallet" class="font-black text-[#363949]">GCash</span> app. No screenshots needed — we confirm your payment automatically.
+                        <span id="onlinePaymentHintWallet" class="font-black text-[#1f2937]">GCash</span> app. No screenshots needed — we confirm your payment automatically.
                     </p>
                 </div>
                 <div id="codRestrictedNotice" class="hidden -mt-3 p-4 rounded-2xl bg-amber-50 border border-amber-200 flex items-start gap-3">
@@ -469,20 +592,24 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         <!-- Order Summary -->
         <div class="lg:col-span-1">
             <div class="card sticky top-32">
-                <h3 class="text-xl font-black text-[#363949] mb-8 uppercase tracking-tight">Order Summary</h3>
+                <h3 class="text-xl font-black text-[#1f2937] mb-8 uppercase tracking-tight">Order Summary</h3>
                 <div class="mb-8" id="orderItemsDisplay"></div>
                 <div class="space-y-4 pt-6 border-t border-gray-100">
                     <div class="flex justify-between items-center">
-                        <span class="text-sm font-bold text-[#7d8da1]">Subtotal</span>
-                        <span class="font-bold text-[#363949]" id="subtotalDisplay">₱0.00</span>
+                        <span class="text-sm font-bold text-[#6b7280]">Subtotal</span>
+                        <span class="font-bold text-[#1f2937]" id="subtotalDisplay">₱0.00</span>
                     </div>
-                    <div class="flex justify-between items-center gap-3">
-                        <span class="text-sm font-bold text-[#7d8da1]" id="deliveryFeeLabel">Delivery Fee</span>
-                        <span class="font-bold text-[#363949] whitespace-nowrap" id="shippingDisplay">—</span>
+                    <div class="flex justify-between items-start gap-3">
+                        <span class="text-sm font-bold text-[#6b7280] min-w-0 break-words" id="deliveryFeeLabel">Delivery Fee</span>
+                        <span class="font-bold text-[#1f2937] whitespace-nowrap" id="shippingDisplay">—</span>
+                    </div>
+                    <div class="flex justify-between items-start gap-3">
+                        <span class="text-sm font-bold text-[#6b7280]">Delivery</span>
+                        <span class="font-bold text-[#1f2937] text-right text-sm" id="deliveryScheduleDisplay">As soon as possible</span>
                     </div>
                     <div class="flex justify-between items-center pt-4 border-t border-gray-100">
-                        <span class="text-lg font-black text-[#363949]">Total</span>
-                        <span class="text-2xl font-black text-[#7B79F2]" id="totalDisplay">₱0.00</span>
+                        <span class="text-lg font-black text-[#1f2937]">Total</span>
+                        <span class="text-2xl font-black text-[#f97316]" id="totalDisplay">₱0.00</span>
                     </div>
                 </div>
                 <button type="button" id="placeOrderBtn" class="btn-checkout mt-10">
@@ -514,41 +641,21 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
     </div>
 </div>
 
-<!-- SMS Verification Modal (Restricted Account Identity Check) -->
-<div id="smsModal" class="fixed inset-0 z-[60] bg-black/50 backdrop-blur-sm hidden flex items-center justify-center p-4">
-    <div class="bg-white rounded-[35px] p-8 w-full max-w-sm text-center shadow-2xl">
-        <h3 class="text-xl font-black text-[#363949] mb-2">Identity Verification</h3>
-        <p class="text-xs text-gray-400 font-medium mb-1" id="smsModalSubtitle">Enter the 6-digit code to restore your account trust.</p>
-        <p class="text-[10px] text-[#7B79F2] font-bold uppercase tracking-widest mb-6 hidden" id="smsTestModeBadge">
-            <i class="fa-solid fa-flask"></i> Test Mode Number Detected
-        </p>
-        <div id="otp-inputs" class="flex justify-between gap-2 mb-6">
-            <input type="text" maxlength="1" inputmode="numeric" class="otp-box">
-            <input type="text" maxlength="1" inputmode="numeric" class="otp-box">
-            <input type="text" maxlength="1" inputmode="numeric" class="otp-box">
-            <input type="text" maxlength="1" inputmode="numeric" class="otp-box">
-            <input type="text" maxlength="1" inputmode="numeric" class="otp-box">
-            <input type="text" maxlength="1" inputmode="numeric" class="otp-box">
+<!-- Saved addresses (address book) -->
+<div id="addressBookModal" class="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl w-full max-w-xl overflow-hidden shadow-2xl flex flex-col max-h-[85vh]">
+        <div class="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
+            <h3 class="text-lg font-bold text-gray-800">Saved Addresses</h3>
+            <button type="button" id="closeAddressBookBtn" class="text-gray-400 hover:text-red-500 transition-colors" aria-label="Close">
+                <i class="fa-solid fa-xmark text-lg"></i>
+            </button>
         </div>
-        <button id="verifyOtpBtn" type="button" class="w-full bg-[#7B79F2] hover:bg-[#5a58d1] text-white font-black py-4 rounded-2xl uppercase tracking-widest text-xs mb-4 transition-all">Verify Identity</button>
-        
-        <!-- UI FIX CONTAINER: Wraps bottom actions inside a clear flex column layout to force line breaks and distinct layout mapping -->
-        <div class="mt-4 flex flex-col items-center gap-3">
-            <p id="resendTimerWrap" class="text-[10px] font-bold text-gray-400 uppercase tracking-widest">Resend in <span id="timer">60</span>s</p>
-            <button id="resendOtpBtn" type="button" class="hidden text-[#7B79F2] font-black text-[10px] uppercase tracking-widest hover:text-[#5a58d1] transition-colors">Resend Code</button>
-            <button id="closeSmsModalBtn" type="button" class="text-gray-300 hover:text-gray-500 font-bold text-[10px] uppercase tracking-widest transition-colors">Cancel</button>
+        <div id="addressBookList" class="flex-1 overflow-y-auto p-5 space-y-3 bg-white"></div>
+        <div class="p-5 border-t border-gray-100 bg-white">
+            <button type="button" id="addNewAddressBtn" class="w-full py-3 rounded-xl bg-[#f97316] text-white font-black text-[11px] uppercase tracking-widest hover:bg-[#ea580c] transition-all">
+                <i class="fa-solid fa-plus mr-1"></i> Add new address
+            </button>
         </div>
-
-        <!-- Shown only when linkWithPhoneNumber fails because real SMS isn't
-             active yet on this Firebase project (billing not enabled). Lists
-             registered test numbers as the current working alternative — 
-             never auto-selects one. -->
-        <div id="billingNotEnabledNotice" class="hidden text-left mt-4 p-4 bg-amber-50 border border-amber-200 rounded-2xl">
-            <p class="text-[11px] font-bold text-amber-800 leading-relaxed">Automated SMS isn't active yet for this project.</p>
-            <p class="text-[10px] text-amber-700 mt-1 leading-relaxed" id="billingNotEnabledDetail"></p>
-        </div>
-        
-        <div id="recaptcha-container" class="hidden"></div>
     </div>
 </div>
 
@@ -578,9 +685,13 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         } else {
             echo "const firebaseConfig = {};";
         }
-        
+
+        // The Google Maps key lives in config.local.php (git-ignored, like the other keys).
+        $localConfig = __DIR__ . '/../config.local.php';
+        if (file_exists($localConfig)) { require_once $localConfig; }
         $mapsKey = getenv('GOOGLE_MAPS_PLATFORM_KEY') ?: '';
-        echo "const GOOGLE_MAPS_KEY = '" . $mapsKey . "';";
+        if (strpos($mapsKey, 'PASTE_') === 0) { $mapsKey = ''; }   // still the placeholder = no key
+        echo 'const GOOGLE_MAPS_KEY = ' . json_encode((string) $mapsKey) . ';';
     ?>
     
     if (firebaseConfig.apiKey) {
@@ -602,7 +713,12 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         // =====================================================================
         // SHARED CONTRACT CONSTANTS — must match delivery_details_page.dart
         // =====================================================================
-        const FEE_PER_KM = 1.0;                 // app: static const double feePerKm = 1.0
+        // Delivery fee rule: price per km, minimum, maximum. These start as the old
+        // rule (PHP 1 per km, no min / max) and are replaced live by
+        // loadDeliveryFeeRules() with what the admin saved in "Labor & Delivery Fee".
+        let FEE_PER_KM = 1.0;                   // app: DeliveryFeeRule.perKm
+        let FEE_MIN = 0;                        // never charge less than this (when there is a delivery)
+        let FEE_MAX = 0;                        // never charge more than this (0 = no limit)
         const DEFAULT_BRANCH_LAT = 14.7573;     // app's fallback for a branch with no coordinates
         const DEFAULT_BRANCH_LNG = 120.9439;
         const NCR_REGION_CODE = '130000000';    // Metro Manila has no provinces
@@ -665,7 +781,6 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             cities: document.getElementById('tab-cities'),
             barangays: document.getElementById('tab-barangays')
         };
-        const postalInput = document.getElementById('postalCode');
         const streetInput = document.getElementById('street');
         const streetLabel = document.getElementById('streetLabel');
         const streetSpinner = document.getElementById('streetSpinner');
@@ -691,12 +806,15 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         // =====================================================================
         let assignedBranchId = localStorage.getItem('bloom_branch_id') || 'main_branch';
 
-        // Restriction / OTP / Dynamic COD Gating
+        // Restriction / Dynamic COD Gating
+        // accountIsRestrictedCurrently = a restriction that is ACTIVE right now
+        // (isRestricted is true AND restrictedUntil is empty or still in the
+        // future). While true, NO payment method can be used and the customer
+        // sees the appeal link instead.
         let accountIsRestrictedCurrently = false;
         let isCodRestricted = false;
         let codRestrictionReason = '';
         let restrictedUntilText = 'for 30 days';
-        let otpVerifiedThisSession = false;
 
         // COD SESSION FIX — re-entry guard. Prevents a double-click on "Place
         // Order" (very common when the button feels slow because the network
@@ -708,6 +826,18 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         let submittingOrder = false;
 
         function updatePaymentAvailability() {
+            if (accountIsRestrictedCurrently) {
+                // Restricted: every payment method is off, not just COD.
+                // (submit_order.php and create_payment_session.php also refuse
+                // on the server, so this is the visible half of the lock.)
+                codOption.disabled = true;
+                paymentDropdown.disabled = true;
+                if (codRestrictedNotice) codRestrictedNotice.classList.add('hidden');
+                applyRestrictionLock();
+                updatePaymentHint();
+                return;
+            }
+            paymentDropdown.disabled = false;
             if (sendAsGift) {
                 codOption.disabled = true;
                 codOption.text = 'Cash on Delivery (unavailable for gifts)';
@@ -723,7 +853,17 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                 codOption.text = 'Cash on Delivery';
                 if (codRestrictedNotice) codRestrictedNotice.classList.add('hidden');
             }
+            applyRestrictionLock();
             updatePaymentHint();
+        }
+
+        // Keeps the place-order button off while the account is restricted.
+        // Called from everywhere that could switch the button back on.
+        function applyRestrictionLock() {
+            if (accountIsRestrictedCurrently) {
+                placeOrderBtn.disabled = true;
+                placeOrderBtn.innerHTML = 'Ordering paused (account restricted)';
+            }
         }
 
         // Location selection — the popup AND "Get Current Location" both write here
@@ -741,6 +881,7 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         let deviceLat = null;             // REAL device GPS only -> sent as customerLat
         let deviceLng = null;
         let destinationLat = null;        // where the flowers go (fee + map)
+        let nearestRadiusKm = null;       // delivery radius of the branch that will deliver (shown on the map)
         let destinationLng = null;
 
         // Delivery estimate (mirrors the app's distanceKm / deliveryFee / nearestBranchName)
@@ -762,9 +903,14 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         let streetSearchId = 0;
 
         // Map
+        let leafletInfo = null;
         let leafletMap = null, leafletDestMarker = null, leafletBranchMarker = null, leafletLine = null;
 
         // Cart mirror
+        // Shown when a cart line has no photo (or the photo link is broken).
+        const CART_PLACEHOLDER_IMG = window.CART_PLACEHOLDER_IMG = 'data:image/svg+xml;utf8,' + encodeURIComponent(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120"><rect width="100%" height="100%" fill="#f3efe8"/><text x="50%" y="58%" font-size="56" text-anchor="middle">🌸</text></svg>'
+        );
         let cartState = {};
         let cartStatus = 'loading'; // 'loading' | 'ready' | 'error'
         const qtyUpdatesInFlight = new Set();
@@ -776,8 +922,8 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         function showToast(message, tone = 'info') {
             const toast = document.getElementById('toast');
             toast.innerText = message;
-            toast.classList.remove('hidden', 'bg-[#363949]', 'bg-red-500', 'bg-emerald-500');
-            toast.classList.add(tone === 'error' ? 'bg-red-500' : tone === 'success' ? 'bg-emerald-500' : 'bg-[#363949]');
+            toast.classList.remove('hidden', 'bg-[#1f2937]', 'bg-red-500', 'bg-emerald-500');
+            toast.classList.add(tone === 'error' ? 'bg-red-500' : tone === 'success' ? 'bg-emerald-500' : 'bg-[#1f2937]');
             clearTimeout(toastTimer);
             toastTimer = setTimeout(() => toast.classList.add('hidden'), 4500);
         }
@@ -790,6 +936,30 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
 
         function formatPeso(amount) {
             return '₱' + Number(amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        }
+
+        // The "Minimum Fee" is charged PER KILOMETRE (if it is 0, price per km is the rate).
+        // A trip is billed at least 1 km, and never above the maximum. Same as the app.
+        function computeDeliveryFee(km) {
+            const rate = FEE_MIN > 0 ? FEE_MIN : FEE_PER_KM;
+            const billableKm = (FEE_MIN > 0 && km < 1) ? 1 : km;
+            let fee = billableKm * rate;
+            if (FEE_MAX > 0 && fee > FEE_MAX) fee = FEE_MAX;
+            return roundMoney(fee);
+        }
+
+        // Live subscription to the admin's delivery fee rule (settings/labor_config).
+        function loadDeliveryFeeRules() {
+            db.collection('settings').doc('labor_config').onSnapshot(doc => {
+                const d = doc.exists ? doc.data() : {};
+                const perKm = Number(d.deliveryFeePerKm);
+                FEE_PER_KM = d.deliveryFeePerKm !== undefined && isFinite(perKm) && perKm >= 0 ? perKm : 1.0;
+                FEE_MIN = Math.max(Number(d.deliveryFeeMin) || 0, 0);
+                FEE_MAX = Math.max(Number(d.deliveryFeeMax) || 0, 0);
+                if (FEE_MAX > 0 && FEE_MAX < FEE_MIN) FEE_MAX = FEE_MIN; // a broken rule can never charge less than the minimum
+                if (distanceKm > 0) deliveryFee = computeDeliveryFee(distanceKm); // an address is already chosen: re-price it
+                renderCart();
+            }, err => console.warn('Delivery fee rules unavailable, using defaults:', err));
         }
 
         function roundMoney(amount) {
@@ -835,81 +1005,226 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         }
 
         // =====================================================================
-        // ACCOUNT RESTRICTION BANNER (same two states as the app)
+        // DELIVERY COVERAGE — which places may the customer pick?
+        // The branches' delivery circles (branch pin + radius, whole km only,
+        // exactly like the order check) decide which provinces, cities and
+        // street suggestions are offered. The order check itself stays the
+        // final judge; this only keeps customers from picking places we
+        // could never deliver to.
         // =====================================================================
-        function renderRestrictionBanner() {
-            const banner = document.getElementById('restrictionBannerNotice');
-            const title = document.getElementById('restrictionBannerTitle');
-            const message = document.getElementById('restrictionBannerMessage');
-            const icon = document.getElementById('restrictionBannerIcon');
+        // Centers of places near the branches (extra to CITY_COORDINATES above).
+        const COVERAGE_EXTRA_CITIES = {
+            // Bulacan
+            "Angat": { lat: 14.9347, lng: 121.0306 }, "Balagtas": { lat: 14.8150, lng: 120.9100 },
+            "Baliuag": { lat: 14.9544, lng: 120.8961 }, "Bocaue": { lat: 14.7992, lng: 120.9267 },
+            "Bulakan": { lat: 14.7930, lng: 120.8786 }, "Bustos": { lat: 14.9575, lng: 120.9156 },
+            "Calumpit": { lat: 14.9167, lng: 120.7667 }, "Doña Remedios Trinidad": { lat: 15.0300, lng: 121.1100 },
+            "Guiguinto": { lat: 14.8333, lng: 120.8833 }, "Hagonoy": { lat: 14.8333, lng: 120.7333 },
+            "Norzagaray": { lat: 14.9167, lng: 121.0431 }, "Obando": { lat: 14.7092, lng: 120.9367 },
+            "Pandi": { lat: 14.8667, lng: 120.9500 }, "Paombong": { lat: 14.8300, lng: 120.7900 },
+            "Plaridel": { lat: 14.8833, lng: 120.8564 }, "Pulilan": { lat: 14.8983, lng: 120.8483 },
+            "San Ildefonso": { lat: 15.0792, lng: 120.9400 }, "San Jose del Monte": { lat: 14.8139, lng: 121.0453 },
+            "San Miguel": { lat: 15.1450, lng: 120.9783 }, "San Rafael": { lat: 14.9764, lng: 120.9367 },
+            "Santa Maria": { lat: 14.8190, lng: 120.9600 },
+            // Metro Manila
+            "Caloocan": { lat: 14.6500, lng: 120.9667 }, "Las Piñas": { lat: 14.4500, lng: 120.9833 },
+            "Malabon": { lat: 14.6625, lng: 120.9569 }, "Mandaluyong": { lat: 14.5794, lng: 121.0359 },
+            "Marikina": { lat: 14.6507, lng: 121.1029 }, "Muntinlupa": { lat: 14.4081, lng: 121.0415 },
+            "Navotas": { lat: 14.6667, lng: 120.9417 }, "Parañaque": { lat: 14.4793, lng: 121.0198 },
+            "Pasay": { lat: 14.5378, lng: 121.0014 }, "Pateros": { lat: 14.5444, lng: 121.0689 },
+            "San Juan": { lat: 14.6019, lng: 121.0355 }, "Valenzuela": { lat: 14.7011, lng: 120.9830 },
+            // Pampanga / Nueva Ecija
+            "San Fernando": { lat: 15.0286, lng: 120.6898 }, "Mabalacat": { lat: 15.2200, lng: 120.5700 },
+            "Apalit": { lat: 14.9500, lng: 120.7600 }, "Candaba": { lat: 15.0933, lng: 120.8283 },
+            "Guagua": { lat: 14.9667, lng: 120.6333 }, "Lubao": { lat: 14.9400, lng: 120.5900 },
+            "Macabebe": { lat: 14.9100, lng: 120.7000 }, "Masantol": { lat: 14.8900, lng: 120.7300 },
+            "Mexico": { lat: 15.0667, lng: 120.7167 }, "Arayat": { lat: 15.1500, lng: 120.7667 },
+            "Cabanatuan": { lat: 15.4859, lng: 120.9670 }, "Gapan": { lat: 15.3069, lng: 120.9461 },
+            // Rizal
+            "Antipolo": { lat: 14.5860, lng: 121.1750 }, "Cainta": { lat: 14.5786, lng: 121.1222 },
+            "Taytay": { lat: 14.5694, lng: 121.1325 }, "Rodriguez": { lat: 14.7592, lng: 121.1450 },
+            "San Mateo": { lat: 14.6969, lng: 121.1219 }, "Angono": { lat: 14.5269, lng: 121.1536 },
+            "Binangonan": { lat: 14.4650, lng: 121.1925 }, "Cardona": { lat: 14.4875, lng: 121.2294 },
+            "Morong": { lat: 14.5167, lng: 121.2389 }, "Tanay": { lat: 14.4986, lng: 121.2858 },
+            // Cavite / Laguna
+            "Dasmariñas": { lat: 14.3294, lng: 120.9367 }, "Cavite City": { lat: 14.4791, lng: 120.8970 },
+            "Kawit": { lat: 14.4333, lng: 120.9000 }, "Noveleta": { lat: 14.4300, lng: 120.8750 },
+            "General Trias": { lat: 14.3869, lng: 120.8814 }, "Carmona": { lat: 14.3133, lng: 121.0575 },
+            "San Pedro": { lat: 14.3589, lng: 121.0475 }, "Biñan": { lat: 14.3333, lng: 121.0833 },
+            "Cabuyao": { lat: 14.2786, lng: 121.1236 }
+        };
+        const COVERAGE_CITY_COORDS = Object.assign({}, CITY_COORDINATES, COVERAGE_EXTRA_CITIES);
 
-            if (!accountIsRestrictedCurrently) {
-                banner.classList.add('hidden');
-                return;
-            }
-            banner.classList.remove('hidden');
-            if (otpVerifiedThisSession) {
-                banner.classList.remove('animate-pulse');
-                icon.className = 'fa-solid fa-circle-check';
-                title.innerText = 'Identity Verified';
-                message.innerText = "You've verified your identity for this order. You can now place it normally.";
-            } else {
-                banner.classList.add('animate-pulse');
-                icon.className = 'fa-solid fa-triangle-exclamation';
-                title.innerText = 'Account Soft Restriction Active';
-                message.innerText = `This account was restricted ${restrictedUntilText} due to behavioral tracking flags. A verification code will be required to place an order.`;
-            }
+        // Rough center of every province. Provinces are big, so a province is
+        // kept when its center is within (radius + REACH) of a branch.
+        const PROVINCE_CENTERS = {
+            'abra': [17.59, 120.75], 'agusan del norte': [9.00, 125.55], 'agusan del sur': [8.60, 125.95], 'aklan': [11.70, 122.35],
+            'albay': [13.18, 123.60], 'antique': [11.10, 122.05], 'apayao': [18.10, 121.15], 'aurora': [15.95, 121.60],
+            'basilan': [6.50, 122.05], 'bataan': [14.65, 120.45], 'batanes': [20.45, 121.95], 'batangas': [13.95, 121.05],
+            'benguet': [16.55, 120.75], 'biliran': [11.55, 124.45], 'bohol': [9.85, 124.20], 'bukidnon': [8.00, 125.10],
+            'bulacan': [14.90, 120.90], 'cagayan': [17.85, 121.80], 'camarines norte': [14.15, 122.65], 'camarines sur': [13.60, 123.30],
+            'camiguin': [9.17, 124.72], 'capiz': [11.50, 122.65], 'catanduanes': [13.75, 124.25], 'cavite': [14.30, 120.90],
+            'cebu': [10.30, 123.90], 'cotabato': [7.15, 124.85], 'davao de oro': [7.55, 126.15], 'davao del norte': [7.50, 125.70],
+            'davao del sur': [6.60, 125.35], 'davao occidental': [6.15, 125.60], 'davao oriental': [7.30, 126.45], 'dinagat islands': [10.20, 125.55],
+            'eastern samar': [11.50, 125.50], 'guimaras': [10.60, 122.60], 'ifugao': [16.80, 121.15], 'ilocos norte': [18.15, 120.75],
+            'ilocos sur': [17.20, 120.50], 'iloilo': [10.90, 122.55], 'isabela': [16.80, 121.85], 'kalinga': [17.45, 121.35],
+            'la union': [16.50, 120.40], 'laguna': [14.25, 121.35], 'lanao del norte': [8.00, 123.90], 'lanao del sur': [7.85, 124.30],
+            'leyte': [10.85, 124.90], 'maguindanao del norte': [7.20, 124.35], 'maguindanao del sur': [6.90, 124.45], 'marinduque': [13.40, 122.00],
+            'masbate': [12.35, 123.60], 'misamis occidental': [8.40, 123.75], 'misamis oriental': [8.50, 124.60], 'mountain province': [17.05, 121.10],
+            'negros occidental': [10.30, 123.00], 'negros oriental': [9.60, 123.15], 'northern samar': [12.40, 124.60], 'nueva ecija': [15.55, 121.00],
+            'nueva vizcaya': [16.25, 121.20], 'occidental mindoro': [13.15, 120.85], 'oriental mindoro': [12.95, 121.30], 'palawan': [10.00, 118.75],
+            'pampanga': [15.05, 120.65], 'pangasinan': [15.90, 120.30], 'quezon': [14.05, 121.95], 'quirino': [16.50, 121.55],
+            'rizal': [14.60, 121.30], 'romblon': [12.55, 122.30], 'samar': [11.95, 125.00], 'sarangani': [5.95, 125.20],
+            'siquijor': [9.20, 123.55], 'sorsogon': [12.85, 124.00], 'south cotabato': [6.30, 124.85], 'southern leyte': [10.35, 125.05],
+            'sultan kudarat': [6.50, 124.30], 'sulu': [6.00, 121.00], 'surigao del norte': [9.75, 125.60], 'surigao del sur': [8.75, 126.15],
+            'tarlac': [15.45, 120.40], 'tawi-tawi': [5.10, 120.00], 'zambales': [15.30, 120.05], 'zamboanga del norte': [8.35, 123.20],
+            'zamboanga del sur': [7.85, 123.30], 'zamboanga sibugay': [7.60, 122.75]
+        };
+        const PROVINCE_REACH_KM = 60;                 // default "half-size" of a province
+        const BIG_PROVINCE_REACH_KM = { 'quezon': 110, 'isabela': 100, 'palawan': 160, 'cagayan': 100, 'aurora': 80, 'camarines sur': 80,
+            'nueva ecija': 65, 'pangasinan': 65, 'nueva vizcaya': 65, 'zambales': 70, 'occidental mindoro': 85, 'oriental mindoro': 70,
+            'bukidnon': 100, 'cotabato': 85, 'negros occidental': 90, 'cebu': 80, 'leyte': 85, 'samar': 95, 'davao del sur': 75 };
+        const CITY_COVERAGE_SLACK_KM = 3;             // a city center a hair outside is still worth showing
+        const NCR_CENTER = { lat: 14.5995, lng: 120.9842 };
+        const COVERAGE_OPEN = { unlimited: true, circles: [] };   // "no restriction" fallback
+        let coveragePromise = null;
+
+        // Branch circles from the SAME resolved positions the order check uses.
+        async function buildCoverage() {
+            await branchesLoadedPromise;
+            const branches = await resolveBranches();
+            const circles = [];
+            let unlimited = false;
+            branches.forEach(b => {
+                const radius = typeof b.deliveryRadiusKm === 'number' ? b.deliveryRadiusKm : null;
+                if (radius === null || radius <= 0) { unlimited = true; return; }  // no limit set = delivers anywhere
+                circles.push({ name: b.name, lat: parseFloat(b.latitude), lng: parseFloat(b.longitude), radiusKm: radius });
+            });
+            if (unlimited || circles.length === 0) return COVERAGE_OPEN;
+            return { unlimited: false, circles };
         }
 
+        // Never blocks the customer for long: after 12 s we simply don't filter.
+        async function getCoverage() {
+            if (!coveragePromise) coveragePromise = buildCoverage().catch(() => { coveragePromise = null; return COVERAGE_OPEN; });
+            const timeout = new Promise(resolve => setTimeout(() => resolve(null), 12000));
+            return (await Promise.race([coveragePromise, timeout])) || COVERAGE_OPEN;
+        }
+
+        // Inside a delivery circle? Whole km only (35.2 km counts as 35), like the order check.
+        function isPointCovered(cov, lat, lng, slackKm = 0) {
+            if (cov.unlimited) return true;
+            return cov.circles.some(c => Math.floor(calculateDistance(c.lat, c.lng, lat, lng)) <= c.radiusKm + slackKm);
+        }
+
+        function filterProvincesByCoverage(cov, provinces) {
+            if (cov.unlimited) return provinces;
+            return provinces.filter(p => {
+                const key = lc(p.name);
+                const center = PROVINCE_CENTERS[key];
+                if (!center) return true;                       // unknown place: keep, never hide by guessing
+                return isPointCovered(cov, center[0], center[1], BIG_PROVINCE_REACH_KM[key] || PROVINCE_REACH_KM);
+            });
+        }
+
+        function filterCitiesByCoverage(cov, cities) {
+            if (cov.unlimited) return cities;
+            return cities.filter(c => {
+                const spot = lookupByCityName(COVERAGE_CITY_COORDS, c.name);
+                if (!spot) return true;                         // no known center: keep
+                return isPointCovered(cov, spot.lat, spot.lng, CITY_COVERAGE_SLACK_KM);
+            });
+        }
+
+        async function filterRegionsByCoverage(cov, regions) {
+            if (cov.unlimited) return regions;
+            const keep = await Promise.all(regions.map(async r => {
+                if (r.code === NCR_REGION_CODE) return isPointCovered(cov, NCR_CENTER.lat, NCR_CENTER.lng, 25);
+                try {
+                    const provinces = await fetchProvinces(r.code);
+                    if (provinces.length === 0) return true;
+                    return filterProvincesByCoverage(cov, provinces).length > 0;
+                } catch (e) { return true; }                    // could not check: keep
+            }));
+            return regions.filter((r, i) => keep[i]);
+        }
+
+        // Rectangle around all circles, for Nominatim's viewbox.
+        function coverageBounds(cov) {
+            let south = 90, north = -90, west = 180, east = -180;
+            cov.circles.forEach(c => {
+                const dLat = (c.radiusKm + 1) / 111;
+                const dLng = (c.radiusKm + 1) / (111 * Math.cos(deg2rad(c.lat)));
+                south = Math.min(south, c.lat - dLat); north = Math.max(north, c.lat + dLat);
+                west = Math.min(west, c.lng - dLng);   east = Math.max(east, c.lng + dLng);
+            });
+            return { south, north, west, east };
+        }
+
+        function coverageNote(cov) {
+            const list = cov.circles.map(c => c.name + ' (' + c.radiusKm + ' km)').join(', ');
+            return 'Showing only places inside our delivery area: ' + list + '.';
+        }
+
+        // =====================================================================
+        // ACCOUNT RESTRICTION (same rules as the app)
+        // Watches customers/{uid}. A restriction is ACTIVE only while
+        // isRestricted is true AND restrictedUntil is empty or in the future.
+        // Active -> every payment method is off and restriction_appeal.js shows
+        // the "Appeal this restriction" link. When an admin approves the appeal
+        // the server clears the flag, this listener fires, and the page unlocks.
+        // =====================================================================
         if (userId) {
             db.collection('customers').doc(userId).onSnapshot(doc => {
                 if (!doc.exists) return;
                 const c = doc.data();
-                accountIsRestrictedCurrently = (c.isRestricted === true);
+                const until = (c.restrictedUntil && typeof c.restrictedUntil.toDate === 'function')
+                    ? c.restrictedUntil.toDate() : null;
+                const wasRestricted = accountIsRestrictedCurrently;
+                accountIsRestrictedCurrently = (c.isRestricted === true) && (!until || until.getTime() > Date.now());
+
                 const score = parseInt(c.riskScore ?? c.fraudScore ?? 0, 10);
                 const isBanned = (c.isBanned === true) || (c.status === 'blocked');
 
                 if (isBanned || score >= 87) {
                     isCodRestricted = true;
                     codRestrictionReason = "Account flagged for severe fraud risk. Cash on Delivery is disabled.";
-                } else if (accountIsRestrictedCurrently || (score >= 50 && score <= 86)) {
+                } else if (score >= 50 && score <= 86) {
                     isCodRestricted = true;
-                    codRestrictionReason = "Cash-on-Delivery (COD) disabled due to account restriction (50-86% risk rating). Please use online payment.";
+                    codRestrictionReason = "Cash-on-Delivery (COD) disabled due to a high risk rating (50-86%). Please use online payment.";
                 } else {
                     isCodRestricted = false;
                     codRestrictionReason = "";
                 }
+
+                if (!accountIsRestrictedCurrently && wasRestricted) {
+                    // Restriction just lifted: give the button its normal look back.
+                    placeOrderBtn.disabled = false;
+                    refreshPlaceOrderLabel();
+                }
                 updatePaymentAvailability();
 
-                restrictedUntilText = 'for 30 days';
-                if (accountIsRestrictedCurrently && c.restrictedUntil) {
-                    const dynamicDays = Math.ceil((c.restrictedUntil.toDate() - new Date()) / (1000 * 60 * 60 * 24));
-                    if (dynamicDays > 0) restrictedUntilText = `for the next ${dynamicDays} days`;
+                // Redraw (or clear) the appeal notice: instantly from what this
+                // page already knows, then confirm with the server.
+                if (window.BloomAppeal) {
+                    window.BloomAppeal.hint(accountIsRestrictedCurrently, until);
+                    window.BloomAppeal.refresh();
                 }
-                if (!accountIsRestrictedCurrently) otpVerifiedThisSession = false; // same reset as the app
-                renderRestrictionBanner();
             }, error => console.warn('Restriction listener error:', error));
+
+            // Start the notice explicitly (no guessing): it draws into
+            // #restrictionNotice when the server says this account is restricted.
+            if (window.BloomAppeal) {
+                window.BloomAppeal.init({ mount: '#restrictionNotice', lockSelectors: [] });
+            } else {
+                console.error('restriction_appeal.js did not load - check that assets/script/restriction_appeal.js exists on the server.');
+            }
         }
 
         // =====================================================================
-        // SMS / OTP IDENTITY VERIFICATION (for soft-restricted accounts)
+        // PHONE HELPERS (the old SMS / OTP "restore trust" step was removed:
+        // a restricted account now appeals to an admin instead)
         // =====================================================================
-        let testPhoneNumbers = [];
-        db.collection('config').doc('testPhoneNumbers').get().then(doc => {
-            if (doc.exists && Array.isArray(doc.data().numbers)) {
-                testPhoneNumbers = doc.data().numbers.map(n => n.replace(/\s+/g, ''));
-            }
-        }).catch(() => { testPhoneNumbers = []; });
-
-        // E.164 (+639XXXXXXXXX) — the format Firebase Phone Auth needs for SMS.
-        function normalizePhone(p) { 
-            let phone = (p || '').replace(/\D/g, '');
-            if (phone.startsWith('0')) {
-                phone = '63' + phone.substring(1);
-            }
-            return '+' + phone;
-        }
-
         // Philippine mobile validator. Accepts "0917 123 4567",
         // "+63 917 123 4567", "639171234567" or "9171234567" and returns the
         // canonical 11-digit local form "09171234567" — or null if it isn't a
@@ -941,144 +1256,6 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             }
         });
 
-        let resendTimerInterval = null;
-        let pendingConfirmationResult = null;
-
-        window.recaptchaVerifier = new firebase.auth.RecaptchaVerifier('recaptcha-container', { 'size': 'invisible' });
-
-        document.querySelectorAll('.otp-box').forEach((input, index) => {
-            input.addEventListener('input', () => {
-                if (input.value.length === 1 && index < 5) document.querySelectorAll('.otp-box')[index + 1].focus();
-            });
-            input.addEventListener('keydown', (e) => {
-                if (e.key === 'Backspace' && !input.value && index > 0) document.querySelectorAll('.otp-box')[index - 1].focus();
-            });
-        });
-
-        function startResendTimer() {
-            let timeLeft = 60;
-            const wrap = document.getElementById('resendTimerWrap');
-            const resendBtn = document.getElementById('resendOtpBtn');
-            const timerSpan = document.getElementById('timer');
-            wrap.classList.remove('hidden');
-            resendBtn.classList.add('hidden');
-            timerSpan.innerText = timeLeft;
-            if (resendTimerInterval) clearInterval(resendTimerInterval);
-            resendTimerInterval = setInterval(() => {
-                timeLeft--;
-                timerSpan.innerText = timeLeft;
-                if (timeLeft <= 0) {
-                    clearInterval(resendTimerInterval);
-                    wrap.classList.add('hidden');
-                    resendBtn.classList.remove('hidden');
-                }
-            }, 1000);
-        }
-
-        async function startSmsVerification(rawPhone) {
-            const phone = normalizePhone(rawPhone);
-            const isTestNumber = testPhoneNumbers.includes(phone);
-
-            // Pre-check: catches an obviously disposable/VOIP number BEFORE
-            // spending a real SMS credit on it. UX/cost-saving only — the real
-            // enforcement lives server-side in submit_order.php (section 3d).
-            // Skipped for registered test numbers; fails OPEN on any error.
-            if (!isTestNumber) {
-                try {
-                    const freshToken = await auth.currentUser.getIdToken();
-                    const riskResp = await fetch('../check_phone_risk.php', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Authorization': 'Bearer ' + freshToken,
-                        },
-                        body: JSON.stringify({ phone }),
-                    });
-                    if (riskResp.ok) {
-                        const riskResult = await riskResp.json();
-                        if (riskResult.block) {
-                            showToast(riskResult.reason || 'This phone number can\'t be used for verification.', 'error');
-                            return;
-                        }
-                    }
-                } catch (riskError) {
-                    console.warn('Phone risk pre-check failed, proceeding anyway:', riskError);
-                }
-            }
-
-            const badge = document.getElementById('smsTestModeBadge');
-            const subtitle = document.getElementById('smsModalSubtitle');
-            const billingNotice = document.getElementById('billingNotEnabledNotice');
-            billingNotice.classList.add('hidden');
-            if (isTestNumber) {
-                badge.classList.remove('hidden');
-                subtitle.innerText = 'This is a registered test number — no real SMS will be sent. Use the fixed test code from Firebase Console.';
-            } else {
-                badge.classList.add('hidden');
-                subtitle.innerText = 'Enter the 6-digit code to restore your account trust.';
-            }
-
-            try {
-                document.getElementById('smsModal').classList.remove('hidden');
-                // linkWithPhoneNumber attaches the verified phone to the CURRENT
-                // signed-in account (signInWithPhoneNumber would swap identities).
-                pendingConfirmationResult = await auth.currentUser.linkWithPhoneNumber(phone, window.recaptchaVerifier);
-                startResendTimer();
-            } catch (error) {
-                // auth/billing-not-enabled = real SMS isn't active for this
-                // project yet (Blaze plan). Registered test numbers never hit it.
-                if (error.code === 'auth/billing-not-enabled') {
-                    const detailEl = document.getElementById('billingNotEnabledDetail');
-                    detailEl.innerText = testPhoneNumbers.length > 0
-                        ? 'For now, use one of the registered test numbers instead: ' + testPhoneNumbers.join(', ')
-                        : 'No test numbers are registered yet — add one under Firebase Console → Authentication → Sign-in method → Phone → "Phone numbers for testing."';
-                    billingNotice.classList.remove('hidden');
-                } else {
-                    showToast("SMS Error: " + error.message, 'error');
-                }
-            }
-        }
-
-        document.getElementById('verifyOtpBtn').addEventListener('click', async () => {
-            let code = "";
-            document.querySelectorAll('.otp-box').forEach(i => code += i.value);
-            if (code.length !== 6) return showToast("Please enter the full 6-digit code.", 'error');
-            try {
-                await pendingConfirmationResult.confirm(code);
-                if (resendTimerInterval) clearInterval(resendTimerInterval);
-
-                // Force a fresh ID token so it reflects the newly-linked phone,
-                // then let the server (which checks Auth directly) restore trust.
-                const freshToken = await auth.currentUser.getIdToken(true);
-                const res = await fetch('../restore_trust.php', {
-                    method: 'POST',
-                    headers: { 'Authorization': 'Bearer ' + freshToken }
-                });
-                const result = await res.json();
-                if (!result.success) {
-                    showToast(result.message || 'Could not verify phone. Please try again.', 'error');
-                    return;
-                }
-
-                otpVerifiedThisSession = true;
-                renderRestrictionBanner();
-                document.getElementById('smsModal').classList.add('hidden');
-                showToast('Identity verified! Placing your order...', 'success');
-                submitOrder();
-            } catch (error) {
-                showToast("Verification failed: " + error.message, 'error');
-            }
-        });
-
-        document.getElementById('resendOtpBtn').addEventListener('click', () => {
-            startSmsVerification(phoneInput.value);
-        });
-
-        document.getElementById('closeSmsModalBtn').addEventListener('click', () => {
-            document.getElementById('smsModal').classList.add('hidden');
-            if (resendTimerInterval) clearInterval(resendTimerInterval);
-        });
-
         // =====================================================================
         // CART (Firestore carts/{uid} via assets/script/bloom_cart.js)
         // =====================================================================
@@ -1097,24 +1274,29 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                 items.forEach(item => {
                     const itemTotal = item.price * item.qty;
                     const busy = qtyUpdatesInFlight.has(item.id) ? 'disabled' : '';
+                    // Photo saved in the cart by the shop (BloomCart.add -> image); old cart lines
+                    // without one, or a broken link, fall back to a soft flower tile.
+                    const photo = item.image ? escapeHtml(item.image) : CART_PLACEHOLDER_IMG;
                     itemsHtml += `
                         <div class="order-item group">
-                            <div class="flex flex-col flex-1">
-                                <span class="text-sm font-bold text-[#363949]">${escapeHtml(item.name)}</span>
-                                <div class="flex items-center gap-3 mt-2">
-                                    <div class="flex items-center bg-[#f8faff] rounded-xl border border-gray-100 overflow-hidden">
-                                        <button type="button" ${busy} onclick="updateQty('${escapeHtml(item.id)}', -1)" class="qty-btn w-8 h-8 flex items-center justify-center text-[#7B79F2] hover:bg-[#7B79F2] hover:text-white transition-all text-xs">
+                            <img src="${photo}" alt="${escapeHtml(item.name)}" class="order-thumb" loading="lazy"
+                                 onerror="this.onerror=null;this.src=CART_PLACEHOLDER_IMG;">
+                            <div class="flex flex-col flex-1 min-w-0">
+                                <span class="text-sm font-bold text-[#1f2937] break-words">${escapeHtml(item.name)}</span>
+                                <div class="flex items-center gap-3 mt-2 flex-wrap">
+                                    <div class="flex items-center bg-[#fffdf8] rounded-xl border border-[#f3e8d6] overflow-hidden">
+                                        <button type="button" ${busy} onclick="updateQty('${escapeHtml(item.id)}', -1)" class="qty-btn w-8 h-8 flex items-center justify-center text-[#f97316] hover:bg-[#f97316] hover:text-white transition-all text-xs">
                                             <i class="fa-solid fa-minus"></i>
                                         </button>
-                                        <span class="w-8 text-center text-[10px] font-black text-[#363949]">${item.qty}</span>
-                                        <button type="button" ${busy} onclick="updateQty('${escapeHtml(item.id)}', 1)" class="qty-btn w-8 h-8 flex items-center justify-center text-[#7B79F2] hover:bg-[#7B79F2] hover:text-white transition-all text-xs">
+                                        <span class="w-8 text-center text-[10px] font-black text-[#1f2937]">${item.qty}</span>
+                                        <button type="button" ${busy} onclick="updateQty('${escapeHtml(item.id)}', 1)" class="qty-btn w-8 h-8 flex items-center justify-center text-[#f97316] hover:bg-[#f97316] hover:text-white transition-all text-xs">
                                             <i class="fa-solid fa-plus"></i>
                                         </button>
                                     </div>
                                     <span class="text-[10px] text-gray-400 font-bold uppercase tracking-widest">${formatPeso(item.price)} ea</span>
                                 </div>
                             </div>
-                            <span class="font-black text-[#363949] ml-4">${formatPeso(itemTotal)}</span>
+                            <span class="font-black text-[#1f2937] whitespace-nowrap">${formatPeso(itemTotal)}</span>
                         </div>
                     `;
                 });
@@ -1122,10 +1304,6 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             document.getElementById('orderItemsDisplay').innerHTML = itemsHtml;
             document.getElementById('subtotalDisplay').innerText = formatPeso(subtotal);
 
-            // Same label format as the app: "Delivery Fee (4.2km × ₱1)"
-            document.getElementById('deliveryFeeLabel').innerText = distanceKm > 0
-                ? `Delivery Fee (${distanceKm.toFixed(1)}km × ₱${FEE_PER_KM})`
-                : 'Delivery Fee';
             document.getElementById('shippingDisplay').innerText = isCalculatingFee
                 ? 'Calculating...'
                 : (deliveryReady ? formatPeso(deliveryFee) : '—');
@@ -1187,7 +1365,7 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         const branchesLoadedPromise = db.collection('branches').get().then(snap => {
             snap.forEach(doc => {
                 const d = doc.data();
-                allBranches.push({ id: doc.id, name: d.name || doc.id, latitude: d.latitude, longitude: d.longitude, deliveryRadiusKm: d.deliveryRadiusKm });
+                allBranches.push({ id: doc.id, name: d.name || doc.id, latitude: d.latitude, longitude: d.longitude, deliveryRadiusKm: d.deliveryRadiusKm, address: d.address || d.location || '' });
             });
         }).catch(error => console.warn('Could not load branches:', error));
 
@@ -1260,8 +1438,6 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             onLocationChanged();
             selectedCity = city;
             selectedBarangayName = '';
-            // Auto-fill postal code from the shared lookup table (like the app).
-            postalInput.value = lookupByCityName(POSTAL_CODES, city.name) || '';
             updateLocationDisplay();
             if (recalculateFee && !sendAsGift) calculateDeliveryFeeFromGps();
         }
@@ -1272,17 +1448,15 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         }
 
         // Same format as the app's _updateFullAddress():
-        // "street, Brgy. X, City, Province, Region, Postal"
+        // "street, Brgy. X, City, Province, Region"
         function buildFullAddress() {
             const parts = [];
             const street = streetInput.value.trim();
-            const postal = postalInput.value.trim();
             if (street) parts.push(street);
             if (selectedBarangayName) parts.push('Brgy. ' + selectedBarangayName);
             if (selectedCity) parts.push(selectedCity.name);
             if (selectedProvince) parts.push(selectedProvince.name);
             if (selectedRegion) parts.push(selectedRegion.name);
-            if (postal) parts.push(postal);
             return parts.join(', ');
         }
 
@@ -1311,11 +1485,18 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
 
         // Builds the clickable list with real DOM elements (names are shown as
         // plain text, so an apostrophe in a place name can't break anything).
+        let modalNote = '';   // "Showing only places inside our delivery area..." (empty = nothing was hidden)
         function renderModalList(items, isSelected, onPick) {
             modalList.innerHTML = '';
             if (items.length === 0) {
                 showModalMessage('No locations found here.');
                 return;
+            }
+            if (modalNote) {
+                const note = document.createElement('p');
+                note.className = 'text-[11px] text-gray-400 px-4 pb-2 leading-snug';
+                note.textContent = modalNote;
+                modalList.appendChild(note);
             }
             items.forEach(item => {
                 const button = document.createElement('button');
@@ -1343,22 +1524,33 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             showModalMessage(loadingText[step]);
 
             try {
+                const cov = await getCoverage();     // delivery circles (or "no limit")
+                modalNote = '';
                 if (step === 'regions') {
-                    const regions = await fetchRegions();
+                    const allRegions = await fetchRegions();
+                    let regions = await filterRegionsByCoverage(cov, allRegions);
+                    if (regions.length === 0) regions = allRegions;       // never leave the customer with an empty list
+                    if (regions.length < allRegions.length) modalNote = coverageNote(cov);
                     if (token !== locationStepToken) return;
                     renderModalList(regions, r => selectedRegion && r.code === selectedRegion.code, region => {
                         setRegion(region);
                         showLocationStep(isMetroManila ? 'cities' : 'provinces');
                     });
                 } else if (step === 'provinces') {
-                    const provinces = await fetchProvinces(selectedRegion.code);
+                    const allProvinces = await fetchProvinces(selectedRegion.code);
+                    let provinces = filterProvincesByCoverage(cov, allProvinces);
+                    if (provinces.length === 0) provinces = allProvinces;
+                    if (provinces.length < allProvinces.length) modalNote = coverageNote(cov);
                     if (token !== locationStepToken) return;
                     renderModalList(provinces, p => selectedProvince && p.code === selectedProvince.code, province => {
                         setProvince(province);
                         showLocationStep('cities');
                     });
                 } else if (step === 'cities') {
-                    const cities = await fetchCitiesForSelection();
+                    const allCities = await fetchCitiesForSelection();
+                    let cities = filterCitiesByCoverage(cov, allCities);
+                    if (cities.length === 0) cities = allCities;
+                    if (cities.length < allCities.length) modalNote = coverageNote(cov);
                     if (token !== locationStepToken) return;
                     renderModalList(cities, c => selectedCity && c.code === selectedCity.code, city => {
                         setCity(city);
@@ -1431,19 +1623,29 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             const searchId = ++streetSearchId;
             streetSpinner.classList.remove('hidden');
             try {
+                const cov = await getCoverage();
+                if (searchId !== streetSearchId) return;
                 const cityContext = selectedCity ? ', ' + selectedCity.name : '';
-                const url = `${NOMINATIM_BASE}/search?format=jsonv2&addressdetails=0&limit=5&countrycodes=ph&q=`
+                let url = `${NOMINATIM_BASE}/search?format=jsonv2&addressdetails=0&limit=${cov.unlimited ? 5 : 10}&countrycodes=ph&q=`
                     + encodeURIComponent(`${query}${cityContext}, Philippines`);
+                if (!cov.unlimited) {
+                    // Ask Nominatim to search only inside the box that holds our delivery circles.
+                    const b = coverageBounds(cov);
+                    url += `&viewbox=${b.west},${b.north},${b.east},${b.south}&bounded=1`;
+                }
                 const res = await fetchWithTimeout(url, 8000);
                 if (!res.ok || searchId !== streetSearchId) return;
 
                 const data = await res.json();
                 if (searchId !== streetSearchId) return; // a newer search already started
 
-                const suggestions = data
+                const found = data
                     .map(e => ({ displayName: e.display_name, lat: parseFloat(e.lat), lng: parseFloat(e.lon) }))
                     .filter(s => s.displayName && !isNaN(s.lat) && !isNaN(s.lng));
+                // The box has corners outside the circles, so check each result precisely.
+                const suggestions = found.filter(s => isPointCovered(cov, s.lat, s.lng)).slice(0, 5);
                 renderStreetSuggestions(suggestions);
+                if (suggestions.length === 0 && found.length > 0) showOutOfAreaHint();
             } catch (error) {
                 console.warn('Address search failed:', error);
             } finally {
@@ -1463,7 +1665,7 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                 button.className = 'suggestion-item';
 
                 const icon = document.createElement('i');
-                icon.className = 'fa-solid fa-location-dot text-[#7B79F2] mt-0.5';
+                icon.className = 'fa-solid fa-location-dot text-[#f97316] mt-0.5';
 
                 const text = document.createElement('span');
                 text.textContent = s.displayName; // textContent = never interpreted as HTML
@@ -1475,15 +1677,30 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             streetSuggestionsBox.classList.remove('hidden');
         }
 
+        // Results existed but all were outside the delivery area: say so instead of showing nothing.
+        function showOutOfAreaHint() {
+            streetSuggestionsBox.innerHTML = '';
+            const hint = document.createElement('div');
+            hint.className = 'suggestion-item';
+            hint.style.cursor = 'default';
+            hint.textContent = 'That place is outside our delivery area.';
+            streetSuggestionsBox.appendChild(hint);
+            streetSuggestionsBox.classList.remove('hidden');
+        }
+
         async function selectStreetSuggestion(suggestion) {
             streetInput.value = suggestion.displayName.split(',')[0];
+            clearTimeout(streetDebounce);
+            streetSearchId++;                 // ignore any search that is still running
             renderStreetSuggestions([]);
 
             if (sendAsGift) {
                 recipientConfirmed = true;
                 recipientConfirmedBadge.classList.remove('hidden');
-                await calculateDeliveryFeeForDestination(suggestion.lat, suggestion.lng);
             }
+            // The picked place is where the flowers go, for a gift AND for the customer's own order:
+            // measure the distance, check the branch's delivery radius and draw the route on the map.
+            await calculateDeliveryFeeForDestination(suggestion.lat, suggestion.lng);
         }
 
         // Close the suggestion list when clicking anywhere else.
@@ -1618,8 +1835,15 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         async function applyReverseGeocodedAddress(geocoded) {
             const addr = geocoded.address || {};
 
-            if (addr.road) {
-                streetInput.value = addr.house_number ? `${addr.house_number} ${addr.road}` : addr.road;
+            // Street line: the road if OpenStreetMap has one, else the nearest street-like
+            // name, else the place's own name (shop, building...), else the first part of
+            // the full address -- so the box is not left empty.
+            const streetName = addr.road || addr.pedestrian || addr.footway || addr.path
+                || addr.residential || addr.highway || addr.neighbourhood || addr.amenity || addr.building
+                || addr.shop || addr.office || addr.tourism || geocoded.name
+                || (geocoded.display_name ? String(geocoded.display_name).split(',')[0].trim() : '');
+            if (streetName) {
+                streetInput.value = (addr.house_number && addr.road) ? `${addr.house_number} ${addr.road}` : streetName;
             }
 
             let reached = null;
@@ -1629,9 +1853,6 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                 console.warn('Could not auto-select the location:', error);
             }
 
-            // GPS postcode is more precise than the city table, so it wins.
-            if (addr.postcode) postalInput.value = addr.postcode;
-
             if (reached === 'barangay') {
                 showToast('Address filled in from your location — please double-check it.', 'success');
             } else if (reached) {
@@ -1639,6 +1860,84 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             } else {
                 showToast('Detected your general area — please select Region, Province, City and Barangay manually.');
             }
+        }
+
+        // =====================================================================
+        // BRANCH LOCATOR (mirrors the app's BranchLocator)
+        // A saved pin is trusted only when it is a real number, not 0/0 and not shared
+        // with another branch. Otherwise the branch ADDRESS is looked up on OpenStreetMap,
+        // so "nearest branch" is measured from where each branch really is.
+        // =====================================================================
+        const branchEstimates = {};      // branch id -> {lat, lng} found from the address
+        const branchLookupFailed = {};   // branch id -> true (do not retry)
+        let resolvedBranches = null;
+
+        function branchPin(b) {
+            const la = parseFloat(b.latitude), lo = parseFloat(b.longitude);
+            if (isNaN(la) || isNaN(lo) || (la === 0 && lo === 0)) return null;
+            return { lat: la, lng: lo };
+        }
+        function pinKey(p) { return p.lat.toFixed(4) + ',' + p.lng.toFixed(4); }
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+        function addressVariants(raw) {
+            let clean = String(raw || '').replace(/\s+/g, ' ').trim()
+                .replace(/\bSta\.?(?=\s)/gi, 'Santa').replace(/\bSto\.?(?=\s)/gi, 'Santo');
+            const out = [clean];
+            const parts = clean.split(/\s[-–]\s|,/).map(x => x.trim()).filter(Boolean);
+            if (parts.length > 1) out.push(parts.slice(1).join(', '));
+            const words = clean.replace(/,/g, ' ').split(' ').filter(Boolean);
+            if (words.length >= 4) out.push(words.slice(-3).join(' '));
+            if (words.length >= 3) out.push(words.slice(-2).join(' '));
+            const seen = {};
+            return out.filter(v => v.length >= 5 && !seen[v.toLowerCase()] && (seen[v.toLowerCase()] = true)).slice(0, 4);
+        }
+
+        async function geocodeAddressText(address) {
+            const variants = addressVariants(address);
+            for (let i = 0; i < variants.length; i++) {
+                if (i > 0) await sleep(1100);              // Nominatim: 1 request per second
+                try {
+                    const res = await fetchWithTimeout(
+                        `${NOMINATIM_BASE}/search?format=jsonv2&limit=1&countrycodes=ph&q=${encodeURIComponent(variants[i])}`, 8000);
+                    if (!res.ok) continue;
+                    const data = await res.json();
+                    if (!data.length) continue;
+                    const lat = parseFloat(data[0].lat), lng = parseFloat(data[0].lon);
+                    if (!isNaN(lat) && !isNaN(lng)) return { lat, lng };
+                } catch (e) { /* try the next, simpler version */ }
+            }
+            return null;
+        }
+
+        async function resolveBranches() {
+            if (resolvedBranches) return resolvedBranches;
+            const shared = {};
+            allBranches.forEach(b => { const p = branchPin(b); if (p) shared[pinKey(p)] = (shared[pinKey(p)] || 0) + 1; });
+
+            let lookups = 0;
+            for (const b of allBranches) {
+                const p = branchPin(b);
+                const trusted = p && shared[pinKey(p)] === 1;
+                if (trusted || branchEstimates[b.id] || branchLookupFailed[b.id]) continue;
+                if (!String(b.address || '').trim()) { branchLookupFailed[b.id] = true; continue; }
+                if (lookups++ > 0) await sleep(1100);
+                const found = await geocodeAddressText(b.address);
+                if (found) branchEstimates[b.id] = found; else { branchLookupFailed[b.id] = true; console.warn('Could not locate branch from its address:', b.name, b.address); }
+            }
+
+            const out = [];
+            allBranches.forEach(b => {
+                const p = branchPin(b);
+                const trusted = p && shared[pinKey(p)] === 1;
+                const est = branchEstimates[b.id];
+                if (trusted) out.push({ ...b, latitude: p.lat, longitude: p.lng });
+                else if (est) out.push({ ...b, latitude: est.lat, longitude: est.lng });
+                else if (p) out.push({ ...b, latitude: p.lat, longitude: p.lng });   // last resort: suspect pin
+                // no position at all: left out, it cannot be measured
+            });
+            resolvedBranches = out;
+            return out;
         }
 
         // =====================================================================
@@ -1703,12 +2002,17 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                 // against the branch's delivery radius), plus the nearest branch of all
                 // so we can explain WHY an address is out of range.
                 let nearest = null;
-                let minDistanceKm = Infinity;
+                let minDistanceKm = Infinity;   // straight-line km of the chosen branch
+                let roadKm = null;              // road km of the chosen branch (null = could not be measured)
+                let tooFarByRoad = null;        // closest branch that passed straight-line but fails by road
+                const candidates = [];          // branches that pass the quick straight-line check
                 let nearestAny = null;
                 let nearestAnyKm = Infinity;
-                allBranches.forEach(b => {
-                    const bLat = typeof b.latitude === 'number' ? b.latitude : DEFAULT_BRANCH_LAT;
-                    const bLng = typeof b.longitude === 'number' ? b.longitude : DEFAULT_BRANCH_LNG;
+                const measurable = await resolveBranches();
+                if (measurable.length === 0) throw new Error('The shop has not set the branch locations yet.');
+                measurable.forEach(b => {
+                    const bLat = b.latitude;
+                    const bLng = b.longitude;
                     const radiusKm = typeof b.deliveryRadiusKm === 'number' ? b.deliveryRadiusKm : null;
                     const d = calculateDistance(bLat, bLng, destLat, destLng);
 
@@ -1717,20 +2021,47 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                         nearestAny = { name: b.name, radiusKm: radiusKm };
                     }
                     // A branch with no radius set (older branches) has no limit.
-                    const canDeliver = radiusKm === null || radiusKm <= 0 || d <= radiusKm;
-                    if (canDeliver && d < minDistanceKm) {
-                        minDistanceKm = d;
-                        nearest = { id: b.id, name: b.name, lat: bLat, lng: bLng };
+                    const canDeliver = radiusKm === null || radiusKm <= 0 || Math.floor(d) <= radiusKm; // whole km only: 35.2 km counts as 35
+                    if (canDeliver) {
+                        candidates.push({ id: b.id, name: b.name, lat: bLat, lng: bLng, d: d, radiusKm: (radiusKm !== null && radiusKm > 0) ? radiusKm : null });
                     }
                 });
+
+                // Straight-line is only a quick filter (a road is never shorter than the
+                // straight line). The REAL limit is the road distance: measure each
+                // candidate branch (Google, else OpenStreetMap) and apply the radius to that.
+                // If a road can't be measured at all, the straight-line check above stands.
+                if (candidates.length > 0) {
+                    const roads = await Promise.all(candidates.map(c => getRealRoadDistance(c.lat, c.lng, destLat, destLng)));
+                    if (requestId !== feeRequestId) return; // a newer calculation replaced this one
+                    let bestKm = Infinity;
+                    candidates.forEach((c, i) => {
+                        const rk = roads[i];
+                        const checkKm = rk !== null ? rk : c.d;
+                        const ok = c.radiusKm === null || Math.floor(checkKm) <= c.radiusKm; // whole km only
+                        if (!ok) {
+                            if (!tooFarByRoad || checkKm < tooFarByRoad.km) tooFarByRoad = { name: c.name, radiusKm: c.radiusKm, km: checkKm };
+                            return;
+                        }
+                        if (checkKm < bestKm) {
+                            bestKm = checkKm;
+                            nearest = c;
+                            roadKm = rk;
+                            minDistanceKm = c.d;
+                        }
+                    });
+                }
 
                 // No branch reaches this address: say so, and block the order.
                 if (!nearest) {
                     if (requestId !== feeRequestId) return;
                     const limit = nearestAny.radiusKm !== null ? ' and delivers within ' + nearestAny.radiusKm + ' km' : '';
                     outsideDeliveryArea = true;
-                    outsideAreaMessage = "Sorry, we don't deliver to this address. " + nearestAny.name
-                        + ' is the closest branch' + limit + ', but this address is about ' + nearestAnyKm.toFixed(1) + ' km away.';
+                    outsideAreaMessage = tooFarByRoad
+                        ? "Sorry, we don't deliver to this address. " + tooFarByRoad.name + ' delivers within '
+                            + tooFarByRoad.radiusKm + ' km, but this address is about ' + tooFarByRoad.km.toFixed(1) + ' km away by road.'
+                        : "Sorry, we don't deliver to this address. " + nearestAny.name
+                            + ' is the closest branch' + limit + ', but this address is about ' + nearestAnyKm.toFixed(1) + ' km away.';
                     nearestBranchName = '';
                     branchLat = null;
                     branchLng = null;
@@ -1747,13 +2078,13 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                     return;
                 }
 
-                // Real road distance when a Google key is configured, else the estimate
-                const roadKm = await getRealRoadDistance(nearest.lat, nearest.lng, destLat, destLng);
+                // Road distance was already measured above (Google, else OpenStreetMap); else the estimate
                 const km = roadKm !== null ? roadKm : estimateRoadKm(minDistanceKm);
 
                 if (requestId !== feeRequestId) return; // a newer calculation replaced this one
 
                 nearestBranchName = nearest.name;
+                nearestRadiusKm = nearest.radiusKm;
                 assignedBranchId = nearest.id;
                 branchLat = nearest.lat;
                 branchLng = nearest.lng;
@@ -1761,7 +2092,7 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                 destinationLng = destLng;
                 distanceKm = km;
                 isUsingRealRoadDistance = roadKm !== null;
-                deliveryFee = roundMoney(km * FEE_PER_KM);
+                deliveryFee = computeDeliveryFee(km);
                 deliveryReady = true;
                 outsideDeliveryArea = false;
                 outsideAreaMessage = '';
@@ -1821,16 +2152,66 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             }
             nearestBranchCard.classList.remove('hidden');
             nearestBranchNameEl.innerText = 'Nearest Branch: ' + nearestBranchName;
-            nearestBranchDistanceEl.innerText = (isUsingRealRoadDistance ? 'Google Maps Road Distance: ' : 'Est. Road Distance: ')
+            nearestBranchDistanceEl.innerText = (isUsingRealRoadDistance ? 'OpenStreetMap Road Distance: ' : 'Est. Road Distance: ')
                 + distanceKm.toFixed(1) + ' KM';
             nearestBranchDistanceEl.className = isUsingRealRoadDistance
                 ? 'text-[11px] font-bold text-green-600'
-                : 'text-[11px] font-semibold text-[#7d8da1]';
+                : 'text-[11px] font-semibold text-[#6b7280]';
         }
 
         // =====================================================================
-        // ROUTE MAP (branch -> destination), Leaflet / OpenStreetMap
+        // ROUTE MAP (branch -> destination), Leaflet with Google map tiles (OpenStreetMap as backup)
         // =====================================================================
+        // Google's Map Tiles API: ask once for a "session" (a pass for downloading tiles).
+        // Returns null when there is no key or Google refuses; the map then uses OpenStreetMap.
+        let googleTileSessionPromise = null;
+        let googleTileError = '';   // why Google tiles are off (shown under the map)
+        // Turns true the first time any Google service (Routes or Map Tiles) fails.
+        // After that the page skips Google completely and relies on OpenStreetMap only.
+        let googleDown = false;
+        function getGoogleTileSession() {
+            if (!GOOGLE_MAPS_KEY || googleDown) return Promise.resolve(null);
+            if (!googleTileSessionPromise) {
+                googleTileSessionPromise = fetchWithTimeout(
+                    'https://tile.googleapis.com/v1/createSession?key=' + encodeURIComponent(GOOGLE_MAPS_KEY), 8000, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ mapType: 'roadmap', language: 'en-US', region: 'PH' })
+                    })
+                    .then(async r => {
+                        if (r.ok) return r.json();
+                        let reason = '';
+                        try { const e = await r.json(); reason = (e && e.error && e.error.message) || ''; } catch (x) {}
+                        googleTileError = 'HTTP ' + r.status + (reason ? ': ' + reason : '');
+                        return null;
+                    })
+                    .then(d => (d && d.session) ? d.session : null)
+                    .catch(err => { if (!googleTileError) googleTileError = String(err && err.message || err); return null; })
+                    .then(session => {
+                        if (!session) { googleTileSessionPromise = null; googleDown = true; } // Google refused: OSM only from now on
+                        return session;
+                    });
+            }
+            return googleTileSessionPromise;
+        }
+
+        async function addBaseMapTiles(map) {
+            const session = await getGoogleTileSession();
+            if (session) {
+                L.tileLayer('https://tile.googleapis.com/v1/2dtiles/{z}/{x}/{y}?session=' + encodeURIComponent(session)
+                    + '&key=' + encodeURIComponent(GOOGLE_MAPS_KEY), {
+                    maxZoom: 21,
+                    attribution: 'Map data &copy; Google'
+                }).addTo(map);
+                return;
+            }
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                maxZoom: 19,
+                attribution: '&copy; OpenStreetMap contributors'
+                    + (GOOGLE_MAPS_KEY && googleTileError ? ' | Google map off: ' + googleTileError.replace(/[<>&]/g, '') : '')
+            }).addTo(map);
+        }
+
         function renderRouteMap() {
             const hasRoute = destinationLat !== null && destinationLng !== null && branchLat !== null && branchLng !== null;
             if (!hasRoute) {
@@ -1847,10 +2228,7 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
 
             if (!leafletMap) {
                 leafletMap = L.map(mapCanvas, { zoomControl: true, attributionControl: true });
-                L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                    maxZoom: 19,
-                    attribution: '&copy; OpenStreetMap contributors'
-                }).addTo(leafletMap);
+                addBaseMapTiles(leafletMap);   // Google tiles when possible, else OpenStreetMap
             }
 
             const destinationPoint = [destinationLat, destinationLng];
@@ -1863,7 +2241,19 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             leafletDestMarker = L.marker(destinationPoint).addTo(leafletMap)
                 .bindPopup(sendAsGift ? 'Recipient' : 'Delivery location');
             leafletBranchMarker = L.marker(branchPoint).addTo(leafletMap).bindPopup(nearestBranchName || 'Branch');
-            leafletLine = L.polyline([destinationPoint, branchPoint], { color: '#7B79F2', weight: 3, dashArray: '6 6' }).addTo(leafletMap);
+            leafletLine = L.polyline([destinationPoint, branchPoint], { color: '#f97316', weight: 3, dashArray: '6 6' }).addTo(leafletMap);
+
+            // Distance + delivery radius badge on the map (top-left).
+            if (leafletInfo) { leafletMap.removeControl(leafletInfo); leafletInfo = null; }
+            leafletInfo = L.control({ position: 'topleft' });
+            leafletInfo.onAdd = () => {
+                const div = L.DomUtil.create('div', 'route-km-badge');
+                div.style.cssText = 'background:#fff;color:#1f2937;padding:6px 10px;border-radius:10px;font:800 11px/1.3 Inter,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.2);';
+                div.innerHTML = '<i class="fa-solid fa-route" style="color:#f97316;margin-right:6px"></i>' + distanceKm.toFixed(1) + ' km'
+                    + (nearestRadiusKm !== null ? '<br><span style="font-weight:700;color:#6b7280">Delivers within ' + nearestRadiusKm + ' km</span>' : '');
+                return div;
+            };
+            leafletInfo.addTo(leafletMap);
 
             // Leaflet needs a resize nudge because the container was just un-hidden
             setTimeout(() => {
@@ -1960,11 +2350,16 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         function setButtonReady() {
             placeOrderBtn.disabled = false;
             refreshPlaceOrderLabel();
+            applyRestrictionLock();   // a restricted account never gets the button back
         }
 
         // Hands an EXISTING order to PayMongo. Used right after the order is
         // created, and again by "Continue Payment" on retry.
         async function startOnlinePaymentFor(orderId) {
+            if (accountIsRestrictedCurrently) {
+                showToast('Your account is restricted, so payment is paused. Use "Appeal this restriction" above.', 'error');
+                return;
+            }
             setButtonBusy('Opening ' + (paymentDropdown.value === 'maya' ? 'Maya' : 'GCash') + '...');
             try {
                 // COD SESSION FIX — forceRefresh, so a stale cached token can
@@ -2040,6 +2435,331 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         // VALIDATION + PLACE ORDER (mirrors _handlePlaceOrderTapped / _processCheckout)
         // =====================================================================
         // Returns an error message, or null when everything is ready.
+        // =====================================================================
+        // DELIVERY DATE & TIME
+        // Same contract as BloominousApp (delivery_schedule.dart): the five
+        // 2-hour windows and their `value` strings, the 3-hour lead time and the
+        // 30-day limit. The server (submit_order.php) repeats every check, so a
+        // tampered browser cannot skip them. All times are Asia/Manila (UTC+8).
+        // =====================================================================
+        const DELIVERY_SLOTS = [
+            { value: '08:00-10:00', label: '8:00 AM – 10:00 AM', startHour: 8 },
+            { value: '10:00-12:00', label: '10:00 AM – 12:00 PM', startHour: 10 },
+            { value: '12:00-14:00', label: '12:00 PM – 2:00 PM', startHour: 12 },
+            { value: '14:00-16:00', label: '2:00 PM – 4:00 PM', startHour: 14 },
+            { value: '16:00-18:00', label: '4:00 PM – 6:00 PM', startHour: 16 }
+        ];
+        const DELIVERY_LEAD_MINUTES = 180;   // florists need 3 hours to prepare
+        const DELIVERY_MAX_DAYS_AHEAD = 30;
+
+        let scheduleMode = 'asap';   // 'asap' | 'scheduled'
+        let scheduleDate = '';       // 'yyyy-MM-dd' (empty until chosen)
+        let scheduleSlot = '';       // '08:00-10:00' (empty until chosen)
+        let asapTime = '';           // ASAP only: optional "deliver by" time today, 'HH:mm' (empty = none)
+
+        // ASAP "deliver by" rules: same numbers as the app (delivery_schedule.dart)
+        // and the server (submit_order.php).
+        const ASAP_LEAD_MINUTES = 60;          // at least 1 hour from now
+        // The shop's real opening / closing time. These start as 8:00 AM - 6:00 PM
+        // and are replaced by loadStoreHours() with whatever the admin saved in
+        // Sales Anomalies > Store Hours (Firestore: settings/store_hours).
+        let ASAP_EARLIEST_MINUTE = 8 * 60;     // opening time (minute of the day)
+        let ASAP_LATEST_MINUTE = 18 * 60;      // closing time (minute of the day)
+
+        // "Now" on the Manila wall clock, whatever time zone this computer uses.
+        // The returned Date is only a container: its LOCAL getters (getHours...)
+        // read as Manila time, and every date below is built the same way, so
+        // they can be compared directly.
+        function manilaNow() {
+            const d = new Date();
+            return new Date(d.getTime() + d.getTimezoneOffset() * 60000 + 8 * 3600000);
+        }
+        function pad2(n) { return String(n).padStart(2, '0'); }
+        function dateKey(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+        // 'yyyy-MM-dd' -> Date at local midnight, or null when it is not a real date.
+        function parseDateKey(key) {
+            const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(key || ''));
+            if (!m) return null;
+            const d = new Date(+m[1], +m[2] - 1, +m[3]);
+            const real = d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3];
+            return real ? d : null;
+        }
+        function slotStart(day, slot) {
+            return new Date(day.getFullYear(), day.getMonth(), day.getDate(), slot.startHour);
+        }
+        // The very last moment a delivery may be booked for (end of today + 30 days).
+        function lastAllowedMoment(now) {
+            return new Date(now.getFullYear(), now.getMonth(), now.getDate() + DELIVERY_MAX_DAYS_AHEAD, 23, 59, 59);
+        }
+        function isSlotAvailable(day, slot, now) {
+            now = now || manilaNow();
+            // A 2-hour window must fit completely inside the shop's open hours.
+            if (slot.startHour * 60 < ASAP_EARLIEST_MINUTE || (slot.startHour + 2) * 60 > ASAP_LATEST_MINUTE) return false;
+            const start = slotStart(day, slot);
+            if (start < new Date(now.getTime() + DELIVERY_LEAD_MINUTES * 60000)) return false;
+            if (start > lastAllowedMoment(now)) return false;
+            return true;
+        }
+        function isDateSelectable(day, now) {
+            return DELIVERY_SLOTS.some(slot => isSlotAvailable(day, slot, now));
+        }
+        // The first day that still has a bookable window (usually today or tomorrow).
+        function earliestSelectableDate() {
+            const now = manilaNow();
+            for (let i = 0; i <= DELIVERY_MAX_DAYS_AHEAD; i++) {
+                const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+                if (isDateSelectable(day, now)) return day;
+            }
+            return null;
+        }
+        function lastSelectableDate() {
+            const now = manilaNow();
+            return new Date(now.getFullYear(), now.getMonth(), now.getDate() + DELIVERY_MAX_DAYS_AHEAD);
+        }
+
+        // A friendly error message, or null when the choice is fine.
+        // The earliest "deliver by" minute-of-day still possible today (rounded up
+        // to a quarter hour), or null when it is too late today.
+        function earliestAsapMinute() {
+            const now = manilaNow();
+            let m = now.getHours() * 60 + now.getMinutes() + ASAP_LEAD_MINUTES;
+            m = Math.ceil(m / 15) * 15;
+            if (m < ASAP_EARLIEST_MINUTE) m = ASAP_EARLIEST_MINUTE;
+            return m > ASAP_LATEST_MINUTE ? null : m;
+        }
+        function minuteToHHMM(m) { return pad2(Math.floor(m / 60)) + ':' + pad2(m % 60); }
+        function hhmmToMinute(t) {
+            const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(t || ''));
+            return m ? (+m[1]) * 60 + (+m[2]) : null;
+        }
+        function hhmmToLabel(t) {
+            const minute = hhmmToMinute(t);
+            if (minute === null) return t;
+            const h = Math.floor(minute / 60);
+            return ((h % 12) || 12) + ':' + pad2(minute % 60) + ' ' + (h < 12 ? 'AM' : 'PM');
+        }
+        // "Store hours" text for messages, e.g. "9:00 AM to 5:30 PM".
+        function storeHoursText() {
+            return hhmmToLabel(minuteToHHMM(ASAP_EARLIEST_MINUTE)) + ' to ' + hhmmToLabel(minuteToHHMM(ASAP_LATEST_MINUTE));
+        }
+        // Reads the shop hours the admin saved in Sales Anomalies. If anything is
+        // missing or invalid (open >= close), the 8 AM - 6 PM defaults stay.
+        function loadStoreHours() {
+            // onSnapshot = a live subscription: whenever the admin saves new hours in
+            // Sales Anomalies, this runs again by itself - no page refresh needed.
+            db.collection('settings').doc('store_hours').onSnapshot(doc => {
+                if (!doc.exists) return;
+                const open = hhmmToMinute(doc.data().storeOpenTime);
+                const close = hhmmToMinute(doc.data().storeCloseTime);
+                if (open === null || close === null || open >= close) return;
+                ASAP_EARLIEST_MINUTE = open;
+                ASAP_LATEST_MINUTE = close;
+                renderDeliverySchedule();   // refresh the note, the time limits and the slot buttons
+            }, err => console.warn('Store hours unavailable, using defaults:', err));
+        }
+
+        function validateDeliverySchedule() {
+            if (scheduleMode !== 'scheduled') {
+                // The time is REQUIRED for "as soon as possible".
+                if (!asapTime) {
+                    return earliestAsapMinute() === null
+                        ? 'Same-day delivery times are closed for today. Please pick a date and time instead.'
+                        : 'Please set the time you want your flowers delivered today.';
+                }
+                const minute = hhmmToMinute(asapTime);
+                if (minute === null) return 'Please choose a valid delivery time.';
+                if (minute < ASAP_EARLIEST_MINUTE || minute > ASAP_LATEST_MINUTE) {
+                    return 'We deliver from ' + storeHoursText() + '. Please choose a time in that range.';
+                }
+                const now = manilaNow();
+                if (minute < now.getHours() * 60 + now.getMinutes() + ASAP_LEAD_MINUTES) {
+                    return 'That time is too soon. Please choose a time at least ' + ASAP_LEAD_MINUTES + ' minutes from now.';
+                }
+                return null;
+            }
+            const day = parseDateKey(scheduleDate);
+            if (!day) return 'Please choose a delivery date.';
+            const slot = DELIVERY_SLOTS.find(s => s.value === scheduleSlot);
+            if (!slot) return 'Please choose a delivery time window.';
+
+            const now = manilaNow();
+            const start = slotStart(day, slot);
+            if (start < new Date(now.getTime() + DELIVERY_LEAD_MINUTES * 60000)) {
+                return 'That delivery time is too soon. Our florists need at least ' +
+                    (DELIVERY_LEAD_MINUTES / 60) + ' hours to prepare your order. Please choose a later time.';
+            }
+            if (start > lastAllowedMoment(now)) {
+                return 'Deliveries can be scheduled up to ' + DELIVERY_MAX_DAYS_AHEAD +
+                    ' days ahead. Please choose an earlier date.';
+            }
+            return null;
+        }
+
+        // The exact object submit_order.php reads as `deliverySchedule`.
+        function getDeliverySchedulePayload() {
+            if (scheduleMode === 'scheduled' && validateDeliverySchedule() === null) {
+                return { mode: 'scheduled', date: scheduleDate, slot: scheduleSlot };
+            }
+            if (scheduleMode !== 'scheduled' && asapTime && validateDeliverySchedule() === null) {
+                return { mode: 'asap', time: asapTime };
+            }
+            return { mode: 'asap' };
+        }
+
+        // Short text for the Order Summary, same wording as the app.
+        function deliveryScheduleSummary() {
+            if (scheduleMode !== 'scheduled') {
+                return asapTime ? 'As soon as possible · by ' + hhmmToLabel(asapTime) : 'Set a delivery time';
+            }
+            const day = parseDateKey(scheduleDate);
+            const slot = DELIVERY_SLOTS.find(s => s.value === scheduleSlot);
+            if (!day || !slot) return 'Pick a date and time';
+            const dayText = day.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+            return dayText + ' · ' + slot.label;
+        }
+
+        // Redraws the whole Delivery Date & Time card from the three state
+        // variables above, and keeps them honest (a window that has just closed
+        // is dropped instead of being sent).
+        function renderDeliverySchedule() {
+            const asapBtn = document.getElementById('scheduleAsapBtn');
+            const laterBtn = document.getElementById('scheduleLaterBtn');
+            const hint = document.getElementById('scheduleAsapHint');
+            const picker = document.getElementById('schedulePicker');
+            const dateInput = document.getElementById('scheduleDate');
+            const slotsEl = document.getElementById('scheduleSlots');
+            const messageEl = document.getElementById('scheduleMessage');
+            if (!asapBtn || !laterBtn || !picker) return;
+
+            const scheduled = scheduleMode === 'scheduled';
+            asapBtn.classList.toggle('active', !scheduled);
+            laterBtn.classList.toggle('active', scheduled);
+            hint.classList.toggle('hidden', scheduled);
+            picker.classList.toggle('hidden', !scheduled);
+            renderAsapTime();
+
+            let message = '';
+            if (scheduled) {
+                const earliest = earliestSelectableDate();
+                if (!earliest) {
+                    message = 'No delivery windows are available right now. Please choose "As soon as possible".';
+                    slotsEl.innerHTML = '';
+                } else {
+                    dateInput.min = dateKey(earliest);
+                    dateInput.max = dateKey(lastSelectableDate());
+
+                    // First visit, or the chosen day is no longer bookable: use the earliest day.
+                    const chosen = parseDateKey(scheduleDate);
+                    if (!chosen || chosen < earliest || chosen > lastSelectableDate()) {
+                        scheduleDate = dateKey(earliest);
+                        scheduleSlot = '';
+                    }
+                    dateInput.value = scheduleDate;
+
+                    const day = parseDateKey(scheduleDate);
+                    const now = manilaNow();
+                    if (scheduleSlot) {
+                        const stillOpen = DELIVERY_SLOTS.some(s => s.value === scheduleSlot && isSlotAvailable(day, s, now));
+                        if (!stillOpen) {
+                            scheduleSlot = '';
+                            message = 'That time window is no longer available. Please choose another.';
+                        }
+                    }
+
+                    slotsEl.innerHTML = DELIVERY_SLOTS.map(slot => {
+                        const open = isSlotAvailable(day, slot, now);
+                        const active = slot.value === scheduleSlot ? ' active' : '';
+                        const title = open ? '' : ' title="Unavailable: too soon (we need 3 hours to prepare) or outside our delivery hours"';
+                        return '<button type="button" class="slot-btn' + active + '" data-slot="' + slot.value + '"' +
+                            (open ? '' : ' disabled') + title + '>' + slot.label + '</button>';
+                    }).join('');
+
+                    if (!message) {
+                        message = scheduleSlot
+                            ? 'Your flowers will arrive in this window.'
+                            : 'Choose a time window. We need at least 3 hours to prepare, and you can book up to 30 days ahead.';
+                    }
+                }
+            }
+            messageEl.textContent = message;
+
+            const summaryEl = document.getElementById('deliveryScheduleDisplay');
+            if (summaryEl) summaryEl.textContent = deliveryScheduleSummary();
+        }
+
+        // The optional "deliver by" time under ASAP: shows only in ASAP mode and
+        // keeps its limits current (the earliest time moves forward all day).
+        function renderAsapTime() {
+            const wrap = document.getElementById('asapTimeWrap');
+            const input = document.getElementById('asapTime');
+            const msg = document.getElementById('asapTimeMessage');
+            if (!wrap || !input) return;
+            wrap.classList.toggle('hidden', scheduleMode === 'scheduled');
+            if (scheduleMode === 'scheduled') return;
+
+            const earliest = earliestAsapMinute();
+            if (earliest === null) {
+                // Too late today for a set time: plain ASAP only.
+                asapTime = '';
+                input.value = '';
+                input.disabled = true;
+                msg.textContent = 'Same-day delivery times are closed for today. Please pick a date and time instead.';
+            } else {
+                input.disabled = false;
+                input.min = minuteToHHMM(earliest);
+                input.max = minuteToHHMM(ASAP_LATEST_MINUTE);
+                // A chosen time that has become too soon is dropped, not sent.
+                if (asapTime && hhmmToMinute(asapTime) < earliest) {
+                    asapTime = '';
+                    msg.textContent = 'That time has passed. Please choose a later time.';
+                } else {
+                    msg.textContent = asapTime
+                        ? 'Your flowers should arrive by ' + hhmmToLabel(asapTime) + ' today.'
+                        : 'Required. Between ' + storeHoursText() + ', at least ' + ASAP_LEAD_MINUTES + ' minutes from now.';
+                }
+                input.value = asapTime;
+            }
+        }
+
+        function initDeliverySchedule() {
+            document.getElementById('asapTime').addEventListener('change', (e) => {
+                asapTime = e.target.value || '';
+                const err = asapTime ? validateDeliverySchedule() : null;
+                if (err) {
+                    asapTime = '';
+                    e.target.value = '';
+                    renderDeliverySchedule();
+                    document.getElementById('asapTimeMessage').textContent = err;
+                    return;
+                }
+                renderDeliverySchedule();
+            });
+
+            document.getElementById('scheduleAsapBtn').addEventListener('click', () => {
+                scheduleMode = 'asap';
+                renderDeliverySchedule();
+            });
+            document.getElementById('scheduleLaterBtn').addEventListener('click', () => {
+                scheduleMode = 'scheduled';
+                renderDeliverySchedule();
+            });
+            document.getElementById('scheduleDate').addEventListener('change', (e) => {
+                scheduleDate = e.target.value;
+                scheduleSlot = '';          // a window belongs to ONE day: pick again
+                renderDeliverySchedule();
+            });
+            // One listener for all five buttons (they are redrawn often).
+            document.getElementById('scheduleSlots').addEventListener('click', (e) => {
+                const btn = e.target.closest('button[data-slot]');
+                if (!btn || btn.disabled) return;
+                scheduleSlot = btn.dataset.slot;
+                renderDeliverySchedule();
+            });
+            renderDeliverySchedule();
+            // Windows close as the day goes on: re-check every minute.
+            setInterval(() => { renderDeliverySchedule(); }, 60000);
+        }
+
         function validateCheckoutForm() {
             if (!recipientInput.value.trim()) {
                 return 'Please enter the recipient name.';
@@ -2056,6 +2776,10 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             if (sendAsGift && paymentDropdown.value === 'cod') {
                 return "Cash on Delivery isn't available for gift orders. Please choose GCash or Maya.";
             }
+            const scheduleError = validateDeliverySchedule();
+            if (scheduleError) {
+                return scheduleError;
+            }
             if (isCalculatingFee) {
                 return 'Still calculating your delivery fee — one moment.';
             }
@@ -2071,6 +2795,14 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         }
 
         placeOrderBtn.addEventListener('click', () => {
+            // A restricted account cannot order or pay by ANY method. The
+            // button is already off; this stops a console-forced click too.
+            if (accountIsRestrictedCurrently) {
+                showToast('Your account is restricted, so ordering is paused. Use "Appeal this restriction" above.', 'error');
+                if (window.BloomAppeal) window.BloomAppeal.refresh();
+                return;
+            }
+
             // Retry path: the order already exists — only redo the payment step.
             if (pendingOnlineOrder) {
                 startOnlinePaymentFor(pendingOnlineOrder.orderId);
@@ -2084,11 +2816,7 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                 return;
             }
 
-            if (accountIsRestrictedCurrently && !otpVerifiedThisSession) {
-                startSmsVerification(phoneInput.value.trim());
-            } else {
-                submitOrder();
-            }
+            submitOrder();
         });
 
         async function submitOrder() {
@@ -2100,6 +2828,10 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             // problem" symptom on COD. Now the second click is silently
             // ignored while the first is still in flight.
             if (submittingOrder) return;
+
+            if (accountIsRestrictedCurrently) {
+                return showToast('Your account is restricted, so ordering is paused. Use "Appeal this restriction" above.', 'error');
+            }
 
             if (cartStatus !== 'ready') {
                 return showToast('Your cart is still loading. Please wait a moment and try again.', 'error');
@@ -2169,9 +2901,11 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                         // it against the branch's delivery radius.
                         destinationLat: destinationLat,
                         destinationLng: destinationLng,
-                        otpVerified: otpVerifiedThisSession,
                         deviceHash: deviceHash,
-                        notes: notesInput.value.trim()
+                        notes: notesInput.value.trim(),
+                        // {mode:'asap'} or {mode:'scheduled', date:'yyyy-MM-dd', slot:'08:00-10:00'}
+                        // (same shape the app sends)
+                        deliverySchedule: getDeliverySchedulePayload()
                     })
                 });
 
@@ -2210,7 +2944,27 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                         setButtonReady();
                         return;
                     }
-                    if (result.code === 'RESTRICTED' || result.code === 'BLOCKED') {
+                    if (result.code === 'INVALID_SCHEDULE') {
+                        // The server re-checked the chosen window and refused it
+                        // (e.g. it slipped inside the 3-hour lead): clear the
+                        // window so the customer must pick a valid one again.
+                        scheduleSlot = '';
+                        renderDeliverySchedule();
+                        document.getElementById('deliveryScheduleCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        showToast(result.message || 'Please choose a valid delivery date and time.', 'error');
+                        setButtonReady();
+                        return;
+                    }
+                    if (result.code === 'RESTRICTED') {
+                        // Stay on checkout: lock every payment method and show
+                        // the appeal link (restriction_appeal.js also hears this).
+                        accountIsRestrictedCurrently = true;
+                        updatePaymentAvailability();
+                        if (window.BloomAppeal) window.BloomAppeal.showRestriction(result.message);
+                        showToast(result.message || 'Your account is restricted.', 'error');
+                        return;
+                    }
+                    if (result.code === 'BLOCKED') {
                         sessionStorage.setItem('bloom_shop_error', result.message);
                         window.location.href = 'shop.php';
                         return;
@@ -2227,6 +2981,7 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                 } catch (clearError) {
                     console.warn('Order placed, but the cart could not be cleared:', clearError);
                 }
+                await autoSaveAddressAfterOrder();   // best-effort, never blocks the payment step
 
                 if (window.bloomIsOnlinePayment(paymentMethod)) {
                     savePendingOnlineOrder({
@@ -2253,6 +3008,417 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         }
 
         // =====================================================================
+        // SAVED ADDRESSES (address book) - the web twin of the app's SavedAddressService
+        // =====================================================================
+        // SHARED CONTRACT: customers/{uid}/addresses/{addressId}. The fields, the 10-address
+        // limit and "only ONE default" are the same as saved_address_service.dart and
+        // isValidSavedAddress() in firestore.rules, so an address saved here shows up in
+        // the app and the other way round.
+        const ADDRESS_LIMIT = 10;
+        let savedAddresses = [];
+        let activeSavedAddressId = null;   // the saved address currently shown in the form
+        let editingAddressId = null;       // set while the customer edits one
+        let applyingSavedAddress = false;
+
+        const openAddressBookBtn = document.getElementById('openAddressBookBtn');
+        const addressCountBadge = document.getElementById('addressCountBadge');
+        const addressBookModal = document.getElementById('addressBookModal');
+        const addressBookList = document.getElementById('addressBookList');
+        const saveAddressCheckbox = document.getElementById('saveAddressCheckbox');
+        const saveAddressRow = document.getElementById('saveAddressRow');
+        const saveAddressLabel = document.getElementById('saveAddressLabel');
+        const editingAddressRow = document.getElementById('editingAddressRow');
+
+        function addressCol() {
+            const user = auth.currentUser;
+            if (!user) throw new Error('Please sign in to save addresses.');
+            return db.collection('customers').doc(user.uid).collection('addresses');
+        }
+
+        // Default address first, then the most recently changed (sorted here, so no index is needed).
+        function sortAddresses(list) {
+            return list.slice().sort((a, b) => {
+                if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+                return (b.updatedMs || 0) - (a.updatedMs || 0);
+            });
+        }
+
+        function addressFromDoc(doc) {
+            const d = doc.data() || {};
+            const text = k => (typeof d[k] === 'string' ? d[k] : '');
+            return {
+                id: doc.id,
+                fullName: text('fullName'), phone: text('phone'), address: text('address'),
+                regionCode: text('regionCode') || null, regionName: text('regionName'),
+                provinceCode: text('provinceCode') || null, provinceName: text('provinceName'),
+                cityCode: text('cityCode') || null, cityName: text('cityName'),
+                barangay: text('barangay'), street: text('street'), postalCode: text('postalCode'),
+                destLat: typeof d.destLat === 'number' ? d.destLat : null,
+                destLng: typeof d.destLng === 'number' ? d.destLng : null,
+                isDefault: d.isDefault === true,
+                updatedMs: d.updatedAt && typeof d.updatedAt.toMillis === 'function' ? d.updatedAt.toMillis() : 0
+            };
+        }
+
+        async function fetchSavedAddresses() {
+            const snap = await addressCol().get();
+            return sortAddresses(snap.docs.map(addressFromDoc));
+        }
+
+        // Creates (no id) or updates (with id) one address. Keeps "only ONE default" true by
+        // switching the other defaults off in the SAME batch.
+        async function saveAddressDoc(addr, id = '', makeDefault = false) {
+            const col = addressCol();
+            const existing = await col.get();
+            const isNew = !id;
+            if (isNew && existing.size >= ADDRESS_LIMIT) {
+                throw new Error('Your address book is full (' + ADDRESS_LIMIT + ' addresses). Delete one to save a new address.');
+            }
+            const becomesDefault = makeDefault || existing.empty || addr.isDefault === true;
+            const ref = isNew ? col.doc() : col.doc(id);
+            const stamp = firebase.firestore.FieldValue.serverTimestamp();
+            const batch = db.batch();
+
+            if (becomesDefault) {
+                existing.docs.forEach(other => {
+                    if (other.id !== ref.id && other.data().isDefault === true) {
+                        batch.update(other.ref, { isDefault: false, updatedAt: stamp });
+                    }
+                });
+            }
+            // Only the keys firestore.rules allows (hasOnly); createdAt only for a new address.
+            const data = {
+                fullName: addr.fullName, phone: addr.phone, address: addr.address,
+                regionCode: addr.regionCode, regionName: addr.regionName,
+                provinceCode: addr.provinceCode, provinceName: addr.provinceName,
+                cityCode: addr.cityCode, cityName: addr.cityName,
+                barangay: addr.barangay, street: addr.street, postalCode: addr.postalCode || '',
+                destLat: addr.destLat, destLng: addr.destLng,
+                isDefault: becomesDefault, updatedAt: stamp
+            };
+            if (isNew) batch.set(ref, Object.assign({}, data, { createdAt: stamp }));
+            else batch.set(ref, data, { merge: true });
+            await batch.commit();
+            return ref.id;
+        }
+
+        async function setDefaultAddress(id) {
+            const col = addressCol();
+            const all = await col.get();
+            const stamp = firebase.firestore.FieldValue.serverTimestamp();
+            const batch = db.batch();
+            all.docs.forEach(doc => {
+                const shouldBe = doc.id === id;
+                if ((doc.data().isDefault === true) !== shouldBe) batch.update(doc.ref, { isDefault: shouldBe, updatedAt: stamp });
+            });
+            await batch.commit();
+        }
+
+        // If the deleted one was the default and others remain, the newest becomes the default.
+        async function deleteAddressDoc(id) {
+            const col = addressCol();
+            const all = sortAddresses((await col.get()).docs.map(addressFromDoc));
+            const target = all.find(a => a.id === id);
+            if (!target) return;
+            const batch = db.batch();
+            batch.delete(col.doc(id));
+            if (target.isDefault) {
+                const next = all.find(a => a.id !== id);
+                if (next) batch.update(col.doc(next.id), { isDefault: true, updatedAt: firebase.firestore.FieldValue.serverTimestamp() });
+            }
+            await batch.commit();
+        }
+
+        async function refreshSavedAddresses() {
+            try {
+                savedAddresses = await fetchSavedAddresses();
+                if (!savedAddresses.some(a => a.id === activeSavedAddressId)) activeSavedAddressId = null;
+                if (!savedAddresses.some(a => a.id === editingAddressId)) editingAddressId = null;
+            } catch (error) {
+                console.warn('Could not refresh saved addresses:', error);
+            }
+            updateAddressUi();
+        }
+
+        function updateAddressUi() {
+            addressCountBadge.textContent = savedAddresses.length;
+            addressCountBadge.classList.toggle('hidden', savedAddresses.length === 0);
+            const editing = editingAddressId !== null;
+            editingAddressRow.classList.toggle('hidden', !editing);
+            saveAddressRow.classList.toggle('hidden', editing);
+            const full = savedAddresses.length >= ADDRESS_LIMIT;
+            saveAddressCheckbox.disabled = full;
+            if (full) saveAddressCheckbox.checked = false;
+            saveAddressLabel.textContent = full
+                ? 'Address book is full (' + ADDRESS_LIMIT + '). Delete one to save a new address.'
+                : 'Save this address for next time';
+        }
+
+        // ---- reading the form ------------------------------------------------
+        function buildAddressFromForm(isDefault = false) {
+            const name = recipientInput.value.trim();
+            const phone = toLocalPhMobile(phoneInput.value);
+            const street = streetInput.value.trim();
+            const full = buildFullAddress();
+            if (!name) return { error: 'Enter the recipient name first.' };
+            if (!phone) return { error: 'Enter a valid phone number first.' };
+            if (!selectedRegion || !selectedCity || !selectedBarangayName) return { error: 'Choose Region, City/Municipality and Barangay first.' };
+            if (!isMetroManila && !(selectedProvince && selectedProvince.code)) return { error: 'Choose a Province first.' };
+            if (!street) return { error: 'Enter the street / building / house number first.' };
+            if (full.length < 10) return { error: 'The address is too short to save.' };
+            return {
+                address: {
+                    fullName: name.slice(0, 100), phone: phone, address: full.slice(0, 400),
+                    regionCode: selectedRegion.code, regionName: String(selectedRegion.name || '').slice(0, 100),
+                    provinceCode: isMetroManila ? null : selectedProvince.code,
+                    provinceName: String((selectedProvince && selectedProvince.name) || '').slice(0, 100),
+                    cityCode: selectedCity.code, cityName: String(selectedCity.name || '').slice(0, 100),
+                    barangay: selectedBarangayName.slice(0, 100), street: street.slice(0, 200),
+                    postalCode: '',
+                    // the map point the delivery fee was calculated from
+                    destLat: typeof destinationLat === 'number' ? destinationLat : null,
+                    destLng: typeof destinationLng === 'number' ? destinationLng : null,
+                    isDefault: isDefault
+                }
+            };
+        }
+
+        // ---- filling the form from a saved address ------------------------------
+        // Same steps as if the customer had typed it: recipient, phone, then Region -> Province ->
+        // City -> Barangay (each choice loads the next list), street, and finally the delivery fee.
+        function findByCodeOrName(list, code, name) {
+            if (code) {
+                const byCode = list.find(i => i.code === code);
+                if (byCode) return byCode;
+            }
+            const target = lc(name);
+            if (!target) return null;
+            return list.find(i => lc(i.name) === target)
+                || list.find(i => normalizeCityName(i.name) === normalizeCityName(name))
+                || null;
+        }
+
+        async function applySavedAddress(a) {
+            applyingSavedAddress = true;
+            openAddressBookBtn.disabled = true;
+            try {
+                recipientInput.value = a.fullName;
+                phoneInput.value = a.phone;
+                validatePhoneField();
+                streetInput.value = a.street;          // setting .value by code does not trigger the street search
+                clearTimeout(streetDebounce);
+                streetSearchId++;
+                renderStreetSuggestions([]);
+
+                const regions = await fetchRegions();
+                const region = findByCodeOrName(regions, a.regionCode, a.regionName);
+                if (!region) {
+                    showToast('We could not match the saved region. Please choose Region, Province, City and Barangay again.');
+                    return;
+                }
+                setRegion(region);
+
+                let province = null;
+                if (!isMetroManila) {
+                    const provinces = await fetchProvinces(region.code);
+                    province = findByCodeOrName(provinces, a.provinceCode, a.provinceName);
+                    if (province) setProvince(province);
+                }
+
+                let city = null;
+                if (isMetroManila || province) {
+                    const cities = await fetchCitiesForSelection();
+                    city = findByCodeOrName(cities, a.cityCode, a.cityName);
+                }
+
+                let barangay = null;
+                if (city) {
+                    setCity(city, { recalculateFee: false });   // the fee is calculated ONCE below
+                    const barangays = await fetchBarangays(city.code);
+                    barangay = barangays.find(b => normalizeBarangayName(b.name) === normalizeBarangayName(a.barangay)) || null;
+                    if (barangay) setBarangay(barangay.name);
+                }
+
+                activeSavedAddressId = a.id;
+
+                // Delivery fee: reuse the saved map point; without one the city centre is used.
+                if (a.destLat !== null && a.destLng !== null) {
+                    if (sendAsGift) {
+                        recipientConfirmed = true;
+                        recipientConfirmedBadge.classList.remove('hidden');
+                    }
+                    await calculateDeliveryFeeForDestination(a.destLat, a.destLng);
+                } else if (!sendAsGift && city) {
+                    await calculateDeliveryFeeFromGps();
+                }
+
+                const missing = [];
+                if (!isMetroManila && !province) missing.push('Province');
+                if (!city) missing.push('City/Municipality');
+                if (!barangay) missing.push('Barangay');
+                if (missing.length) showToast('Address loaded, but please choose ' + missing.join(' and ') + ' again.');
+            } catch (error) {
+                console.warn('Applying the saved address failed:', error);
+                showToast('Could not load that address: ' + (error.message || error), 'error');
+            } finally {
+                applyingSavedAddress = false;
+                openAddressBookBtn.disabled = false;
+                updateAddressUi();
+            }
+        }
+
+        // "Add new address": empties the location part of the form (name and phone stay).
+        function resetAddressForm() {
+            clearTimeout(streetDebounce);
+            streetSearchId++;
+            streetInput.value = '';
+            renderStreetSuggestions([]);
+            selectedRegion = null;
+            selectedProvince = null;
+            selectedCity = null;
+            selectedBarangayName = '';
+            isMetroManila = false;
+            updateLocationDisplay();
+            clearDeliveryEstimate();
+            activeSavedAddressId = null;
+            editingAddressId = null;
+            saveAddressCheckbox.checked = savedAddresses.length < ADDRESS_LIMIT;
+            updateAddressUi();
+        }
+
+        // ---- the popup -----------------------------------------------------------
+        function renderAddressBook() {
+            if (savedAddresses.length === 0) {
+                addressBookList.innerHTML = '<p class="text-center text-xs text-gray-400 italic py-10">No saved addresses yet. Tick "Save this address for next time" when you order, and it will show up here (and in the app).</p>';
+                return;
+            }
+            addressBookList.innerHTML = savedAddresses.map(a => `
+                <div class="addr-card ${a.id === activeSavedAddressId ? 'active' : ''}">
+                    <div class="addr-name">${escapeHtml(a.fullName)}${a.isDefault ? '<span class="addr-badge">Default</span>' : ''}</div>
+                    <div class="addr-text">${escapeHtml(a.phone)}<br>${escapeHtml(a.address)}</div>
+                    <div class="addr-actions" data-id="${escapeHtml(a.id)}">
+                        <button type="button" class="primary" data-act="use">Use</button>
+                        <button type="button" data-act="edit">Edit</button>
+                        ${a.isDefault ? '' : '<button type="button" data-act="default">Set as default</button>'}
+                        <button type="button" class="danger" data-act="delete">Delete</button>
+                    </div>
+                </div>`).join('');
+        }
+
+        function openAddressBook() {
+            renderAddressBook();
+            addressBookModal.classList.remove('hidden');
+        }
+        function closeAddressBook() { addressBookModal.classList.add('hidden'); }
+
+        openAddressBookBtn.addEventListener('click', async () => {
+            await refreshSavedAddresses();
+            openAddressBook();
+        });
+        document.getElementById('closeAddressBookBtn').addEventListener('click', closeAddressBook);
+        addressBookModal.addEventListener('click', e => { if (e.target === addressBookModal) closeAddressBook(); });
+        document.getElementById('addNewAddressBtn').addEventListener('click', () => {
+            closeAddressBook();
+            resetAddressForm();
+        });
+
+        addressBookList.addEventListener('click', async (event) => {
+            const btn = event.target.closest('button[data-act]');
+            if (!btn) return;
+            const id = btn.closest('.addr-actions').dataset.id;
+            const address = savedAddresses.find(a => a.id === id);
+            if (!address) return;
+            const act = btn.dataset.act;
+
+            try {
+                if (act === 'use') {
+                    closeAddressBook();
+                    editingAddressId = null;
+                    await applySavedAddress(address);
+                } else if (act === 'edit') {
+                    closeAddressBook();
+                    await applySavedAddress(address);
+                    editingAddressId = address.id;
+                    updateAddressUi();
+                    showToast('Change what you need, then press "Update saved address".');
+                } else if (act === 'default') {
+                    await setDefaultAddress(id);
+                    await refreshSavedAddresses();
+                    renderAddressBook();
+                } else if (act === 'delete') {
+                    // two taps: the first one asks "Sure?", so a stray click never deletes
+                    if (btn.dataset.sure !== '1') {
+                        btn.dataset.sure = '1';
+                        btn.textContent = 'Sure? Tap again';
+                        setTimeout(() => { if (btn.isConnected) { btn.dataset.sure = ''; btn.textContent = 'Delete'; } }, 3000);
+                        return;
+                    }
+                    await deleteAddressDoc(id);
+                    await refreshSavedAddresses();
+                    renderAddressBook();
+                }
+            } catch (error) {
+                showToast(error.message || 'Something went wrong with your address book.', 'error');
+            }
+        });
+
+        document.getElementById('cancelEditAddressBtn').addEventListener('click', () => {
+            editingAddressId = null;
+            updateAddressUi();
+        });
+
+        // "Update saved address" button (only visible while editing one).
+        document.getElementById('updateSavedAddressBtn').addEventListener('click', async () => {
+            if (!editingAddressId) return;
+            const wasDefault = savedAddresses.some(a => a.id === editingAddressId && a.isDefault);
+            const built = buildAddressFromForm(wasDefault);
+            if (!built.address) { showToast(built.error, 'error'); return; }
+            try {
+                const id = await saveAddressDoc(built.address, editingAddressId);
+                editingAddressId = null;
+                activeSavedAddressId = id;
+                await refreshSavedAddresses();
+                showToast('Saved address updated.', 'success');
+            } catch (error) {
+                showToast(error.message || 'Could not update the address.', 'error');
+            }
+        });
+
+        // Loads the book when the page opens and fills the form with the DEFAULT address,
+        // unless the customer has already started typing one.
+        async function loadAddressBook() {
+            const user = await authReady;
+            if (!user) return;
+            try {
+                savedAddresses = await fetchSavedAddresses();
+            } catch (error) {
+                console.warn('Could not load the address book:', error);
+                return;
+            }
+            if (savedAddresses.length === 0) saveAddressCheckbox.checked = true;   // first address: tick "save it"
+            updateAddressUi();
+            if (savedAddresses.length === 0) return;
+            if (selectedRegion || streetInput.value.trim()) return;                // never overwrite typing
+            await applySavedAddress(savedAddresses.find(a => a.isDefault) || savedAddresses[0]);
+        }
+
+        // Runs right after an order is accepted: if "Save this address" is ticked, store it.
+        // It NEVER blocks or fails the order - the order already exists, so a problem is only logged.
+        async function autoSaveAddressAfterOrder() {
+            if (!saveAddressCheckbox.checked || editingAddressId) return;
+            try {
+                const built = buildAddressFromForm();
+                if (!built.address) return;
+                const clean = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+                if (savedAddresses.some(s => clean(s.address) === clean(built.address.address) && s.phone === built.address.phone)) return;
+                if (savedAddresses.length >= ADDRESS_LIMIT) return;
+                await saveAddressDoc(built.address);
+            } catch (error) {
+                console.warn('Auto-save of the address failed (the order is unaffected):', error);
+            }
+        }
+
+        // =====================================================================
         // DISTANCE HELPERS
         // =====================================================================
         function calculateDistance(lat1, lon1, lat2, lon2) {
@@ -2264,25 +3430,45 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         }
         function deg2rad(deg) { return deg * (Math.PI / 180); }
 
+        // Road distance in km. Google Routes first; if Google has no key, is already
+        // known to be down, or fails, we use OpenStreetMap's OSRM server instead.
+        // Returns null only when both fail (the caller then uses its estimate).
+        // Delivery distance comes from OpenStreetMap only (Google's road distance was not
+        // accurate enough). Set to true to use Google Routes first again.
+        const USE_GOOGLE_ROUTES = false;
         async function getRealRoadDistance(originLat, originLng, destLat, destLng) {
-            if (!GOOGLE_MAPS_KEY) return null;
+            if (USE_GOOGLE_ROUTES && GOOGLE_MAPS_KEY && !googleDown) {
+                try {
+                    const response = await fetchWithTimeout('https://routes.googleapis.com/directions/v2:computeRoutes', 8000, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-Goog-Api-Key': GOOGLE_MAPS_KEY,
+                            'X-Goog-FieldMask': 'routes.distanceMeters,routes.duration'
+                        },
+                        body: JSON.stringify({
+                            "origin": { "location": { "latLng": { "latitude": originLat, "longitude": originLng } } },
+                            "destination": { "location": { "latLng": { "latitude": destLat, "longitude": destLng } } },
+                            "travelMode": "DRIVE",
+                            "routingPreference": "TRAFFIC_AWARE"
+                        })
+                    });
+                    const data = await response.json();
+                    if (data.routes && data.routes.length > 0) return data.routes[0].distanceMeters / 1000;
+                } catch (err) { /* fall through to OpenStreetMap */ }
+                googleDown = true; // Google failed once: stop using it for routes and map tiles
+            }
+            return getOsmRoadDistance(originLat, originLng, destLat, destLng);
+        }
+
+        // OpenStreetMap road distance (public OSRM server, no key needed). Note: lng,lat order.
+        async function getOsmRoadDistance(originLat, originLng, destLat, destLng) {
             try {
-                const response = await fetchWithTimeout('https://routes.googleapis.com/v2:computeRoutes', 8000, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-Goog-Api-Key': GOOGLE_MAPS_KEY,
-                        'X-Goog-FieldMask': 'routes.distanceMeters,routes.duration'
-                    },
-                    body: JSON.stringify({
-                        "origin": { "location": { "latLng": { "latitude": originLat, "longitude": originLng } } },
-                        "destination": { "location": { "latLng": { "latitude": destLat, "longitude": destLng } } },
-                        "travelMode": "DRIVING",
-                        "routingPreference": "TRAFFIC_AWARE"
-                    })
-                });
+                const url = 'https://router.project-osrm.org/route/v1/driving/'
+                    + originLng + ',' + originLat + ';' + destLng + ',' + destLat + '?overview=false';
+                const response = await fetchWithTimeout(url, 10000);
                 const data = await response.json();
-                if (data.routes && data.routes.length > 0) return data.routes[0].distanceMeters / 1000;
+                if (data.code === 'Ok' && data.routes && data.routes.length > 0) return data.routes[0].distance / 1000;
                 return null;
             } catch (err) { return null; }
         }
@@ -2291,11 +3477,15 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         // START-UP
         // =====================================================================
         renderCart();          // first paint: "Loading your cart..."
+        initDeliverySchedule(); // Delivery Date & Time card + summary row
+        loadStoreHours();      // swap in the shop's real open/close time (Sales Anomalies)
+        loadDeliveryFeeRules(); // price per km / minimum / maximum (Labor & Delivery Fee page)
         renderRouteMap();      // placeholder until a route exists
         updatePaymentHint();
         refreshPlaceOrderLabel();
         fetchRegions().catch(() => {}); // warm the cache so the popup opens instantly
         startCartSync();
+        loadAddressBook();
         // COD SESSION FIX — wrapped so a failure while checking a pending
         // order can never block the page from finishing its boot (the previous
         // version silently ignored this, but an uncaught promise rejection in

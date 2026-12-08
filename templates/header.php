@@ -112,6 +112,8 @@ if ($user_role === 'delivery') {
          The ?v= number is the file's last-saved time, so the browser can never serve
          a stale cached copy after you edit it. Only takes effect when <html data-theme="dark">. -->
     <link rel="stylesheet" href="assets/css/bloom-dark.css?v=<?php echo @filemtime(__DIR__ . '/../assets/css/bloom-dark.css') ?: 1; ?>">
+    <!-- Responsive layer: sidebar drawer + mobile-friendly grids/tables. Does nothing above 1024px. -->
+    <link rel="stylesheet" href="assets/css/bloom-responsive.css?v=<?php echo @filemtime(__DIR__ . '/../assets/css/bloom-responsive.css') ?: 1; ?>">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=Cormorant+Garamond:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     
     <!-- Firebase SDK -->
@@ -145,6 +147,45 @@ if ($user_role === 'delivery') {
             window.currentBranch = '<?php echo $_SESSION['branchId'] ?? 'main_branch'; ?>';
             localStorage.setItem('bloom_branch_id', window.currentBranch);
         <?php endif; ?>
+
+        // Real names for the signed-in user. The PHP session only knows the login "username"
+        // (e.g. 789jojoalvarado), so we read firstName / lastName from Firestore users/{uid}.
+        //   window.bloomUserNames resolves to { first, full } (or null if there is no profile).
+        // The top-bar name uses the FIRST name; the printed Sales Report uses the FULL name.
+        window.bloomUserNames = new Promise((resolve) => {
+            if (!window.auth || !window.db) { resolve(null); return; }
+            const off = window.auth.onAuthStateChanged(async (u) => {
+                if (typeof off === 'function') off();
+                if (!u) { resolve(null); return; }
+                try {
+                    const snap = await window.db.collection('users').doc(u.uid).get();
+                    let d = snap.exists ? snap.data() : null;
+                    // Older employee accounts keep the name the super admin typed only in employees/{uid}.
+                    if (!d || (!d.firstName && !d.lastName)) {
+                        try {
+                            const emp = await window.db.collection('employees').doc(u.uid).get();
+                            if (emp.exists) d = Object.assign({}, d || {}, emp.data());
+                        } catch (e) { /* not a staff account, or no permission: keep what we have */ }
+                    }
+                    if (!d) { resolve(null); return; }
+                    const first = String(d.firstName || '').trim();
+                    const full = [d.firstName, d.middleName, d.lastName].map(x => String(x || '').trim()).filter(Boolean).join(' ');
+                    resolve({ first, full });
+                } catch (e) { resolve(null); }   // network/permission problem: keep the username fallback
+            });
+        });
+        window.bloomUserNames.then((n) => {
+            if (!n || !n.first) return;
+            const nameEl = document.getElementById('bloomTopbarName');
+            const initEl = document.getElementById('bloomTopbarInitial');
+            const apply = () => {
+                const a = document.getElementById('bloomTopbarName');
+                const b = document.getElementById('bloomTopbarInitial');
+                if (a) a.textContent = n.first;
+                if (b) b.textContent = n.first.charAt(0).toLowerCase();
+            };
+            if (nameEl && initEl) apply(); else document.addEventListener('DOMContentLoaded', apply);
+        });
 
         window.getBranchPath = (collectionName) => {
             if (collectionName === 'orders' || collectionName === 'customers' || collectionName === 'users') {
@@ -416,7 +457,107 @@ if ($user_role === 'delivery') {
 </head>
 <body>
 
-<div class="sidebar">
+<!-- Mobile/tablet app bar (menu button + page title) and dimmed backdrop; hidden on desktop by bloom-responsive.css -->
+<div class="bloom-appbar" id="bloomAppbar">
+    <button type="button" class="bloom-menu-btn" id="bloomMenuBtn" aria-label="Open menu" aria-controls="bloomSidebar" aria-expanded="false"><i class="fa-solid fa-bars"></i></button>
+    <span class="bloom-appbar-title" id="bloomAppbarTitle"></span>
+</div>
+<div class="bloom-backdrop" id="bloomBackdrop"></div>
+<script>
+    (function () {
+        const body = document.body;
+        const btn = document.getElementById('bloomMenuBtn');
+        const setOpen = (open) => {
+            body.classList.toggle('bloom-menu-open', open);
+            btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        };
+        btn.addEventListener('click', () => setOpen(!body.classList.contains('bloom-menu-open')));
+        document.getElementById('bloomBackdrop').addEventListener('click', () => setOpen(false));
+        document.addEventListener('keydown', (e) => { if (e.key === 'Escape') setOpen(false); });
+        // Leaving the drawer open after rotating/resizing to desktop would lock scrolling
+        window.addEventListener('resize', () => { if (window.innerWidth > 1024) setOpen(false); });
+        // The app bar shows the page's own title (first <h1> on the page), like the mobile app's AppBar
+        // Headings inside the receipt (#invoiceCard) belong to the receipt, not the page, and a heading that
+        // still says "Loading..." is skipped; the title is refreshed whenever the page content changes.
+        function bloomSetAppbarTitle() {
+            const ok = (el) => el && !el.closest('#invoiceCard') && !/^loading/i.test(el.textContent.trim()) && el.textContent.trim() !== '';
+            const h = [...document.querySelectorAll('.main-content h1')].find(ok) || [...document.querySelectorAll('.main-content h2')].find(ok);
+            const t = (h && h.textContent.trim()) || (document.getElementById('invoiceCard') ? 'Invoice' : '') || document.title.replace(/^Bloominous\s*/i, '') || 'Bloominous';
+            const el = document.getElementById('bloomAppbarTitle');
+            if (el && el.textContent !== t) el.textContent = t;
+        }
+        document.addEventListener('DOMContentLoaded', bloomSetAppbarTitle);
+        // Table -> card layout on phones: copy each column's heading onto its cells (data-label) so the
+        // CSS can show "LABEL  value" rows inside a card. Tables are filled in later by each page's own
+        // script, so a MutationObserver re-labels whenever rows are added or replaced.
+        function bloomLabelTables() {
+            document.querySelectorAll('.main-content table').forEach((table) => {
+                const headRow = table.querySelector('thead tr');
+                if (!headRow) return;
+                const labels = [];
+                headRow.querySelectorAll('th, td').forEach((th) => {
+                    const span = parseInt(th.getAttribute('colspan') || '1', 10);
+                    for (let i = 0; i < span; i++) labels.push(th.textContent.trim());
+                });
+                table.querySelectorAll('tbody tr').forEach((tr) => {
+                    let col = 0;
+                    tr.querySelectorAll(':scope > td').forEach((td) => {
+                        const span = parseInt(td.getAttribute('colspan') || '1', 10);
+                        const label = span > 1 ? '' : (labels[col] || '');
+                        if (td.getAttribute('data-label') !== label) td.setAttribute('data-label', label);
+                        // cells made of several pieces (image + text + badge...) stack the label above the value
+                        if (td.childNodes.length > 1) { if (!td.hasAttribute('data-stack')) td.setAttribute('data-stack', '1'); }
+                        else if (td.hasAttribute('data-stack')) td.removeAttribute('data-stack');
+                        col += span;
+                    });
+                });
+            });
+        }
+        // Layout helpers for small screens. They only ADD harmless CSS classes (never move or rewrite
+        // anything), so desktop looks identical:
+        //   bloom-page-title : the big in-page <h1> (the app bar already shows the same title)
+        //   bloom-head-row   : the row holding that title + its action button(s) -> lets it wrap
+        //   bloom-stat-grid  : a grid of small number/summary cards -> shown 2 per row like the app
+        function bloomEnhanceLayout() {
+            const root = document.querySelector('.main-content');
+            if (!root) return;
+            const h1 = root.querySelector('h1');
+            if (h1 && !h1.classList.contains('bloom-page-title') && !h1.closest('.bloom-keep-title')) {
+                h1.classList.add('bloom-page-title');
+                let row = h1.parentElement;
+                for (let i = 0; i < 3 && row && row !== root; i++, row = row.parentElement) {
+                    const cs = getComputedStyle(row);
+                    if (cs.display === 'flex' && row.children.length > 1) { row.classList.add('bloom-head-row'); break; }
+                }
+            }
+            root.querySelectorAll('div, section, main').forEach((el) => {
+                if (el.dataset.bloomChecked) return;
+                const kids = el.children;
+                if (kids.length < 2 || kids.length > 8) return;
+                if (getComputedStyle(el).display !== 'grid') return;
+                el.dataset.bloomChecked = '1';
+                for (const k of kids) {
+                    if (k.querySelector('input, select, textarea, button, img, table, canvas, a')) return;
+                    if (k.textContent.trim().length > 60 || k.textContent.trim().length === 0) return;
+                    const ks = getComputedStyle(k);
+                    if (parseFloat(ks.paddingTop) < 12 || parseFloat(ks.borderTopLeftRadius) < 12) return;
+                }
+                el.classList.add('bloom-stat-grid');
+            });
+        }
+        let bloomLabelTimer = null;
+        const bloomQueueLabel = () => { clearTimeout(bloomLabelTimer); bloomLabelTimer = setTimeout(() => { bloomLabelTables(); bloomEnhanceLayout(); bloomSetAppbarTitle(); }, 80); };
+        document.addEventListener('DOMContentLoaded', () => {
+            bloomLabelTables();
+            bloomEnhanceLayout();
+            new MutationObserver(bloomQueueLabel).observe(document.body, { childList: true, subtree: true });
+        });
+        // Tapping a menu link closes the drawer (the next page loads anyway)
+        document.addEventListener('click', (e) => { if (e.target.closest('.sidebar a')) setOpen(false); });
+    })();
+</script>
+
+<div class="sidebar" id="bloomSidebar">
     <div class="pt-8 px-8 pb-4 text-center border-b border-gray-50 bg-white" style="background: var(--surface); border-color: var(--border-color);">
         <a href="admin.php" class="inline-block no-underline" style="text-decoration: none;">
             <div style="height: 45px; display: flex; align-items: center; justify-content: center; margin-bottom: 12px;">
@@ -454,6 +595,12 @@ if ($user_role === 'delivery') {
             <i class="fa-solid fa-triangle-exclamation"></i>
             <span>Sales Anomalies</span>
         </a>
+        <?php if (in_array($_SESSION['role'] ?? $_SESSION['admin_role'] ?? '', ['admin', 'super-admin'], true)): ?>
+        <a href="labor_settings.php" class="sidebar-link <?php echo basename($_SERVER['PHP_SELF']) == 'labor_settings.php' ? 'active' : ''; ?>">
+            <i class="fa-solid fa-hand-holding-dollar"></i>
+            <span>Labor &amp; Delivery Fee</span>
+        </a>
+        <?php endif; ?>
 
          <a href="admin_activity_log.php" class="sidebar-link <?php echo basename($_SERVER['PHP_SELF']) == 'admin_activity_log.php' ? 'active' : ''; ?>">
             <i class="fa-solid fa-clipboard-list"></i>
@@ -573,7 +720,7 @@ if ($user_role === 'delivery') {
         </div>
         <a href="profile.php" class="profile-link">
             <div class="text-right">
-                <p class="m-0 text-xs font-bold" style="color: var(--text-main);"><?php echo $_SESSION['admin_name'] ?? $_SESSION['username'] ?? 'User'; ?></p>
+                <p class="m-0 text-xs font-bold" id="bloomTopbarName" style="color: var(--text-main);"><?php echo $_SESSION['admin_name'] ?? $_SESSION['username'] ?? 'User'; ?></p>
                 <p class="m-0 text-[10px] uppercase font-bold" style="color: var(--text-light);"><?php 
                     $dispRole = $_SESSION['role'] ?? 'Member';
                     echo str_replace('-', ' ', $dispRole);
@@ -581,7 +728,7 @@ if ($user_role === 'delivery') {
             </div>
             <!-- UI FIX: Remapped standard fallback profile layout avatar card background wrapper to a soft amber yellow background layout tint -->
             <div class="w-10 h-10 rounded-xl <?php echo ($_SESSION['role'] ?? '') === 'super-admin' ? 'bg-gray-800 text-white' : 'bg-amber-100 text-amber-500'; ?> flex items-center justify-center font-black text-sm">
-                <?php echo strtolower(substr($_SESSION['admin_name'] ?? $_SESSION['username'] ?? 'U', 0, 1)); ?>
+                <span id="bloomTopbarInitial"><?php echo strtolower(substr($_SESSION['admin_name'] ?? $_SESSION['username'] ?? 'U', 0, 1)); ?></span>
             </div>
         </a>
     </div>

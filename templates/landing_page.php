@@ -164,8 +164,12 @@ $isLoggedIn = $landingUserId !== null;
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
     <!-- Shared guest gate (login-before-cart helper) -->
     <script src="../assets/script/guest_gate.js"></script>
+    <!-- Responsive layer for phones/tablets (customer pages) -->
+    <link rel="stylesheet" href="../assets/css/bloom-responsive-customer.css?v=<?php echo @filemtime(__DIR__ . '/../assets/css/bloom-responsive-customer.css') ?: 1; ?>">
+    <!-- Responsive layer for the landing page (phones / tablets) -->
+    <link rel="stylesheet" href="../assets/css/bloom-responsive-landing.css?v=<?php echo @filemtime(__DIR__ . '/../assets/css/bloom-responsive-landing.css') ?: 1; ?>">
 </head>
-<body>
+<body class="landing-page">
 
 <nav class="glass-nav py-5 sticky top-0 z-50">
     <div class="max-w-7xl mx-auto px-6 flex justify-between items-center">
@@ -173,7 +177,7 @@ $isLoggedIn = $landingUserId !== null;
             <img src="../assets/images/asset.jpg" alt="BLOOM" class="h-8 object-contain">
             <h1 class="text-xl font-black italic tracking-tighter text-[#363949] hidden sm:block">BLOOM</h1>
         </div>
-        <div class="hidden md:flex gap-10 text-[11px] font-extrabold uppercase tracking-[2px] text-gray-400 items-center">
+        <div class="hidden lg:flex gap-10 text-[11px] font-extrabold uppercase tracking-[2px] text-gray-400 items-center">
             <a href="landing_page.php" class="text-[#7B79F2]">Home</a>
             <a href="#about" class="hover:text-[#7B79F2] transition-colors">About</a>
             <a href="shop.php" class="hover:text-[#7B79F2] transition-colors">Shop</a>
@@ -190,6 +194,28 @@ $isLoggedIn = $landingUserId !== null;
             <!-- Download is shown to EVERYONE (guests and logged-in customers) -->
             <button type="button" onclick="openDownloadModal()" class="px-6 py-2 bg-[#7B79F2] text-white rounded-full hover:bg-[#5a58d1] transition-all uppercase tracking-[2px] font-extrabold text-[11px]">Download</button>
         </div>
+        <!-- Phones & tablets: menu button (the full link row above only shows on desktop) -->
+        <button type="button" id="landingMenuBtn" class="lg:hidden w-11 h-11 rounded-xl bg-white/70 text-[#363949] flex items-center justify-center text-lg shadow-sm" aria-label="Open menu" aria-expanded="false" aria-controls="landingMenu">
+            <i class="fa-solid fa-bars"></i>
+        </button>
+    </div>
+    <!-- Phones & tablets: dropdown menu -->
+    <div id="landingMenu" class="hidden lg:hidden max-w-7xl mx-auto px-6 pt-4 pb-2">
+        <div class="flex flex-col gap-1 text-[12px] font-extrabold uppercase tracking-[2px] text-gray-500">
+            <a href="landing_page.php" class="py-3 text-[#7B79F2]">Home</a>
+            <a href="#about" class="py-3">About</a>
+            <a href="shop.php" class="py-3">Shop</a>
+            <a href="#faqs" class="py-3">FAQs</a>
+            <?php if ($isLoggedIn): ?>
+                <a href="my_orders.php" class="py-3">My Orders</a>
+                <a href="../logout.php" class="py-3">Logout</a>
+            <?php else: ?>
+                <a href="my_orders.php" onclick="window.bloomRequireLogin({ action: 'view_orders' }, 'Please log in to view your orders.'); return false;" class="py-3">My Orders</a>
+                <a href="../index.php" class="py-3">Login</a>
+                <a href="../register.php" class="mt-2 px-6 py-3 bg-[#7B79F2] text-white rounded-full text-center">Join Now</a>
+            <?php endif; ?>
+            <button type="button" onclick="openDownloadModal()" class="mt-2 px-6 py-3 bg-[#7B79F2] text-white rounded-full uppercase tracking-[2px] font-extrabold text-[12px]">Download App</button>
+        </div>
     </div>
 </nav>
 
@@ -203,7 +229,7 @@ $isLoggedIn = $landingUserId !== null;
                 <a href="shop.php" class="btn-primary">Shop Collection</a>
                 <a href="#featured" class="px-8 py-4 border-2 border-white/30 rounded-full font-bold hover:bg-white hover:text-gray-900 transition-all">View Featured</a>
                 <!-- Phones only: the nav is hidden on small screens, so this is their way in -->
-                <button type="button" onclick="openDownloadModal()" class="md:hidden px-8 py-4 bg-white text-[#7B79F2] rounded-full font-bold hover:bg-[#eef2ff] transition-all">
+                <button type="button" onclick="openDownloadModal()" class="lg:hidden px-8 py-4 bg-white text-[#7B79F2] rounded-full font-bold hover:bg-[#eef2ff] transition-all">
                     <i class="fa-solid fa-mobile-screen-button mr-2"></i>Get the App
                 </button>
             </div>
@@ -406,6 +432,22 @@ $isLoggedIn = $landingUserId !== null;
         modal.classList.remove('flex');
         document.body.style.overflow = '';          // give scrolling back
     }
+
+    // ---------- Mobile menu (hamburger) ----------
+    (function () {
+        const btn = document.getElementById('landingMenuBtn');
+        const menu = document.getElementById('landingMenu');
+        if (!btn || !menu) return;
+        const setOpen = (open) => {
+            menu.classList.toggle('hidden', !open);
+            btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            btn.querySelector('i').className = open ? 'fa-solid fa-xmark' : 'fa-solid fa-bars';
+        };
+        btn.addEventListener('click', () => setOpen(menu.classList.contains('hidden')));
+        // Tapping any menu link (or the download button) closes the menu
+        menu.addEventListener('click', (e) => { if (e.target.closest('a, button')) setOpen(false); });
+        window.addEventListener('resize', () => { if (window.innerWidth >= 1024) setOpen(false); });
+    })();
 
     // Pressing the Escape key also closes the pop-up
     document.addEventListener('keydown', (e) => {

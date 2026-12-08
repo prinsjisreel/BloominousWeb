@@ -51,7 +51,14 @@
                 'Content-Type': 'application/json',
                 'Authorization': 'Bearer ' + token
             },
-            body: JSON.stringify({ orderId: orderId, paymentMethod: method })
+            body: JSON.stringify({
+                orderId: orderId,
+                paymentMethod: method,
+                // The site the customer is on RIGHT NOW (e.g. http://localhost/BLOOM or the
+                // live domain), so PayMongo sends them back to the same place where their
+                // login session lives. The server double-checks it before using it.
+                returnBase: new URL('..', window.location.href).href.replace(/\/+$/, '')
+            })
         });
 
         // A PHP fatal returns HTML, not JSON — don't let .json() crash us.
