@@ -19,7 +19,7 @@
  * Response codes: RESTRICTED, BLOCKED, EMAIL_UNREACHABLE, RATE_LIMITED,
  * plus the pricing codes from includes/order_pricing.php (EMPTY_CART,
  * INVALID_ITEM, INVALID_QUANTITY, TOO_MANY_ITEMS, QUANTITY_LIMIT,
- * PRODUCT_UNAVAILABLE, OUT_OF_STOCK) and INVALID_FEE.
+ * PRODUCT_UNAVAILABLE, OUT_OF_STOCK), INVALID_FEE and INVALID_VOUCHER.
  *
  * --- SERVER-SIDE PRICING (section 3b) ---
  * Client-sent item prices, names and `subtotal` are NOT trusted. Every
@@ -108,6 +108,7 @@ require_once __DIR__ . '/includes/rate_limiter.php';
 require_once __DIR__ . '/includes/fraud_activity.php';
 require_once __DIR__ . '/includes/order_pricing.php';
 require_once __DIR__ . '/includes/ar_labor.php';
+require_once __DIR__ . '/includes/voucher.php';
 require_once __DIR__ . '/includes/abstractapi_ip_client.php';
 require_once __DIR__ . '/includes/abstractapi_phone_client.php';
 
@@ -321,16 +322,6 @@ $isGift = ($body['isGift'] ?? false) === true;
 $branchId = (string) $body['branchId'];
 $customerLat = isset($body['customerLat']) && $body['customerLat'] !== '' ? (float) $body['customerLat'] : null;
 $customerLng = isset($body['customerLng']) && $body['customerLng'] !== '' ? (float) $body['customerLng'] : null;
-// The phone's REAL GPS position (the app sends it separately from the delivery
-// address, and only when it knows it). Used by check 5c below. Missing, empty or
-// out-of-range values count as "unknown", never as a mismatch.
-$deviceLat = isset($body['deviceLat']) && is_numeric($body['deviceLat']) ? (float) $body['deviceLat'] : null;
-$deviceLng = isset($body['deviceLng']) && is_numeric($body['deviceLng']) ? (float) $body['deviceLng'] : null;
-if ($deviceLat === null || $deviceLng === null
-    || $deviceLat < -90 || $deviceLat > 90 || $deviceLng < -180 || $deviceLng > 180) {
-    $deviceLat = null;
-    $deviceLng = null;
-}
 $normalizedPhone = preg_replace('/[^0-9+]/', '', $body['phone']);
 
 if (!bloom_is_valid_doc_id($branchId)) {
@@ -381,8 +372,8 @@ try {
                 }
             } else {
                 $areaDistanceKm = bloom_haversine_km((float) $areaBranchLat, (float) $areaBranchLng, $destLat, $destLng);
-                // Whole km only: the decimals are ignored, so 35.2 km counts as 35 km.
-                if (floor($areaDistanceKm) > (float) $areaRadiusKm) {
+                // 0.05 km of slack so rounding differences never reject a valid address.
+                if ($areaDistanceKm > (float) $areaRadiusKm + 0.05) {
                     bloom_json_response([
                         'success' => false,
                         'code' => 'OUT_OF_DELIVERY_AREA',
@@ -438,28 +429,76 @@ if ($paymentMethod === 'cod' && bloom_customer_cod_blocked($customer, $isRestric
 $notes = trim(strip_tags((string) ($body['notes'] ?? '')));
 $notes = function_exists('mb_substr') ? mb_substr($notes, 0, 500) : substr($notes, 0, 500);
 
-// The delivery time the customer chose at checkout (web and app send the same shape):
-//   {mode:'asap'}  or  {mode:'asap', time:'HH:mm'}  or
-//   {mode:'scheduled', date:'yyyy-MM-dd', slot:'HH:mm-HH:mm'}
-// Only a well-formed value is saved; anything else falls back to plain ASAP, so a
-// customer can never store junk text on an order. This is what the My Orders cards,
-// the receipt and the rider app show as "Your chosen delivery".
+// --- 3a. Delivery schedule (same rules as the app and the web checkout) ---
+// `deliverySchedule` is {mode:'asap', time:'HH:mm'} (deliver by that time
+// TODAY, required) or {mode:'scheduled', date:'yyyy-MM-dd', slot:'08:00-10:00'}.
+// Everything is re-checked here, so a tampered page or app cannot skip a rule.
+// All times are Asia/Manila (UTC+8). ASAP now REQUIRES a time. (A request with no
+// deliverySchedule at all is still accepted as before.)
+const BLOOM_DELIVERY_SLOTS = ['08:00-10:00', '10:00-12:00', '12:00-14:00', '14:00-16:00', '16:00-18:00'];
+const BLOOM_DELIVERY_LEAD_MINUTES = 180;   // scheduled: florists need 3 hours
+const BLOOM_DELIVERY_MAX_DAYS_AHEAD = 30;
+const BLOOM_ASAP_LEAD_MINUTES = 60;        // ASAP "deliver by": at least 1 hour from now
+const BLOOM_ASAP_EARLIEST_MINUTE = 480;    // 8:00 AM
+const BLOOM_ASAP_LATEST_MINUTE = 1080;     // 6:00 PM
+
 $deliverySchedule = ['mode' => 'asap'];
-$schedIn = $body['deliverySchedule'] ?? null;
-if (is_array($schedIn)) {
-    if (($schedIn['mode'] ?? '') === 'scheduled') {
-        $schedDate = (string) ($schedIn['date'] ?? '');
-        $schedSlot = (string) ($schedIn['slot'] ?? '');
-        $dateObj = DateTime::createFromFormat('Y-m-d', $schedDate);
-        $dateOk = $dateObj && $dateObj->format('Y-m-d') === $schedDate;
-        if ($dateOk && preg_match('/^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/', $schedSlot)) {
-            $deliverySchedule = ['mode' => 'scheduled', 'date' => $schedDate, 'slot' => $schedSlot];
+$rawSchedule = $body['deliverySchedule'] ?? null;
+if (is_array($rawSchedule)) {
+    $scheduleError = null;
+    $manilaTz = new DateTimeZone('Asia/Manila');
+    $manilaNow = new DateTimeImmutable('now', $manilaTz);
+    $mode = (string) ($rawSchedule['mode'] ?? 'asap');
+
+    if ($mode === 'scheduled') {
+        $sDate = (string) ($rawSchedule['date'] ?? '');
+        $sSlot = (string) ($rawSchedule['slot'] ?? '');
+        $dateOk = preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $sDate, $dm) && checkdate((int) $dm[2], (int) $dm[3], (int) $dm[1]);
+        if (!$dateOk) {
+            $scheduleError = 'Please choose a delivery date.';
+        } elseif (!in_array($sSlot, BLOOM_DELIVERY_SLOTS, true)) {
+            $scheduleError = 'Please choose a delivery time window.';
+        } else {
+            $startHour = (int) substr($sSlot, 0, 2);
+            $start = new DateTimeImmutable(sprintf('%s %02d:00:00', $sDate, $startHour), $manilaTz);
+            $lastAllowed = $manilaNow->setTime(23, 59, 59)->modify('+' . BLOOM_DELIVERY_MAX_DAYS_AHEAD . ' days');
+            if ($start < $manilaNow->modify('+' . BLOOM_DELIVERY_LEAD_MINUTES . ' minutes')) {
+                $scheduleError = 'That delivery time is too soon. Our florists need at least ' . (BLOOM_DELIVERY_LEAD_MINUTES / 60) . ' hours to prepare your order. Please choose a later time.';
+            } elseif ($start > $lastAllowed) {
+                $scheduleError = 'Deliveries can be scheduled up to ' . BLOOM_DELIVERY_MAX_DAYS_AHEAD . ' days ahead. Please choose an earlier date.';
+            } else {
+                $deliverySchedule = ['mode' => 'scheduled', 'date' => $sDate, 'slot' => $sSlot];
+            }
         }
     } else {
-        $schedTime = (string) ($schedIn['time'] ?? '');
-        if (preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $schedTime)) {
-            $deliverySchedule['time'] = $schedTime;
+        // ASAP, optionally with a "deliver by" time today.
+        // The time is REQUIRED for ASAP.
+        $sTime = trim((string) ($rawSchedule['time'] ?? ''));
+        if ($sTime === '') {
+            $scheduleError = 'Please set the time you want your flowers delivered today.';
+        } else {
+            if (!preg_match('/^([01]\d|2[0-3]):([0-5]\d)$/', $sTime, $tm)) {
+                $scheduleError = 'Please choose a valid delivery time.';
+            } else {
+                $minute = ((int) $tm[1]) * 60 + (int) $tm[2];
+                $nowMinute = ((int) $manilaNow->format('G')) * 60 + (int) $manilaNow->format('i');
+                if ($minute < BLOOM_ASAP_EARLIEST_MINUTE || $minute > BLOOM_ASAP_LATEST_MINUTE) {
+                    $scheduleError = 'We deliver from 8:00 AM to 6:00 PM. Please choose a time in that range.';
+                } elseif ($minute < $nowMinute + BLOOM_ASAP_LEAD_MINUTES) {
+                    $scheduleError = 'That time is too soon. Please choose a time at least ' . BLOOM_ASAP_LEAD_MINUTES . ' minutes from now.';
+                } else {
+                    $deliverySchedule = ['mode' => 'asap', 'time' => $sTime];
+                }
+            }
         }
+    }
+
+    if ($scheduleError !== null) {
+        bloom_json_response([
+            'success' => false,
+            'code' => 'INVALID_SCHEDULE',
+            'message' => $scheduleError,
+        ], 400);
     }
 }
 
@@ -484,31 +523,72 @@ try {
 $items = $pricing['items'];
 $subtotal = $pricing['subtotal'];
 
-// --- 3b-2. AR bouquet labor (custom AR bouquet orders ONLY) ---
-// The app marks an AR order by sending a `bouquet` object. Regular shop orders
-// never have one, so they never pay labor. The amount is NOT taken from the
-// client: it is worked out here from the owner's rules (settings/labor_config,
-// edited in labor_settings.php) using the server-priced flowers subtotal.
-$bouquetIn = isset($body['bouquet']) && is_array($body['bouquet']) ? $body['bouquet'] : null;
-$isCustomBouquet = $bouquetIn !== null;
-$laborCost = 0.0;
-$laborSeason = null;
-$bouquetSaved = null;
-if ($isCustomBouquet) {
-    $labor = bloom_compute_ar_labor($subtotal);
-    $laborCost = $labor['laborCost'];
-    $laborSeason = $labor['season'];
-    // Only plain text fields are kept; the photo link must be https.
-    $bouquetImage = isset($bouquetIn['imageUrl']) && is_string($bouquetIn['imageUrl']) && preg_match('#^https://#i', $bouquetIn['imageUrl'])
-        ? substr($bouquetIn['imageUrl'], 0, 1000) : null;
-    $bouquetSaved = [
-        'name' => substr(trim(strip_tags((string) ($bouquetIn['name'] ?? 'Custom AR Bouquet'))), 0, 100),
-        'wrapper' => substr(trim(strip_tags((string) ($bouquetIn['wrapper'] ?? ''))), 0, 100),
-    ];
-    if ($bouquetImage !== null) {
-        $bouquetSaved['imageUrl'] = $bouquetImage;
+// --- 3b-voucher. Reward voucher (optional, ONE per order) ---
+// The client sends only the CODE. Ownership, status, expiry and percentage
+// are all read from Firestore (rules in includes/voucher.php).
+$voucherCode = null;
+$discountPercentage = 0;
+$discountAmount = 0.0;
+
+if (isset($body['voucherCode']) && $body['voucherCode'] !== '') {
+    $requestedCode = $body['voucherCode'];
+    $voucher = bloom_is_valid_doc_id($requestedCode)
+        ? bloom_firestore_get_document_rest('redemptions', $requestedCode)
+        : null;
+
+    $voucherProblem = bloom_voucher_problem($voucher, $uid, bloom_voucher_today());
+    if ($voucherProblem !== null) {
+        bloom_json_response(['success' => false, 'code' => 'INVALID_VOUCHER', 'message' => $voucherProblem], 409);
     }
+
+    // The promo's minimum applies to THIS order's server-priced items.
+    $minSpend = bloom_voucher_min_spend($voucher);
+    if ($subtotal < $minSpend) {
+        bloom_json_response([
+            'success' => false,
+            'code' => 'INVALID_VOUCHER',
+            'message' => 'This voucher needs a minimum order of PHP ' . number_format($minSpend, 2) . '.',
+        ], 409);
+    }
+
+    $voucherCode = $requestedCode;
+    $discountPercentage = (int) $voucher['discountPercentage'];
+    $discountAmount = bloom_voucher_discount($subtotal, $discountPercentage);
 }
+
+// --- 3c. Custom AR bouquet (optional) ---
+// The app's AR builder sends ONE bouquet: a photo link + the wrapper colour name.
+// The flowers inside are NOT taken from the client: they are the server-priced
+// $items above, so the shop sees real names, quantities and prices. Prices and
+// stock are unchanged: the order is still priced flower by flower.
+$bouquet = null;
+if (isset($body['bouquet']) && is_array($body['bouquet'])) {
+    $bImage = (string) ($body['bouquet']['imageUrl'] ?? '');
+    if (!preg_match('#^https://[^\s<>"\']{1,500}$#i', $bImage)) {
+        $bImage = '';   // only a plain https link is kept
+    }
+    $bWrapper = trim(strip_tags((string) ($body['bouquet']['wrapper'] ?? '')));
+    $bWrapper = function_exists('mb_substr') ? mb_substr($bWrapper, 0, 40) : substr($bWrapper, 0, 40);
+    $bFlowers = [];
+    $bCount = 0;
+    foreach ($items as $it) {
+        $bFlowers[] = [
+            'id' => $it['id'],
+            'name' => $it['name'],
+            'qty' => $it['qty'],
+            'price' => $it['price'],
+        ];
+        $bCount += (int) $it['qty'];
+    }
+    $bouquet = [
+        'name' => 'Custom AR Bouquet',
+        'imageUrl' => $bImage,
+        'wrapper' => $bWrapper,
+        'flowerCount' => $bCount,
+        'flowers' => $bFlowers,
+    ];
+}
+$bouquetFields = $bouquet === null ? [] : ['isCustomBouquet' => true, 'bouquet' => $bouquet];
 
 // The client's own subtotal is kept ONLY to compare. If it claimed LESS
 // than the real price, record it (Payment Fraud). Not blocked: the order is
@@ -659,7 +739,7 @@ if ($recentOrderCount === 1) {
 // --- 4b. Rule 13: the customer's OWN history (Payment Fraud) ---
 // Reuses $pastOrderRows from section 4 (no extra query). The total is the
 // server-priced amount that will really be charged.
-$finalTotal = round($subtotal + $laborCost + $shippingFee, 2);
+$finalTotal = round($subtotal - $discountAmount + $shippingFee, 2);
 $historyBaseline = bloom_build_history_baseline($pastOrderRows);
 
 if (bloom_history_amount_deviates($historyBaseline, $finalTotal)) {
@@ -744,34 +824,6 @@ if (!$isGift && $customerLat !== null && $customerLng !== null) {
     }
 }
 
-// --- 5c. Phone far from the delivery address (soft sign) ---
-// Compares where the PHONE is with where the flowers are going. Only a hint:
-//   - skipped for gifts (sending flowers to someone else is the honest reason),
-//   - skipped when the phone's position or the destination is unknown,
-//   - skipped when this customer already had an order DELIVERED to this same
-//     address (a trusted place),
-//   - only counts when the gap is BLOOM_LOCATION_MISMATCH_KM or more.
-// It is recorded on this order, added to the account, and taken off the account
-// again after the order is delivered (bloom_forgive_location_mismatch()).
-if (!$isGift && $deviceLat !== null && $deviceLng !== null && $destLat !== null && $destLng !== null) {
-    $phoneToAddressKm = bloom_haversine_km($deviceLat, $deviceLng, $destLat, $destLng);
-    if ($phoneToAddressKm >= BLOOM_LOCATION_MISMATCH_KM) {
-        $addressDeliveredBefore = false;
-        foreach ($pastOrderRows as $pastRow) {
-            $pastOrder = is_array($pastRow['data'] ?? null) ? $pastRow['data'] : [];
-            $pastStatus = strtolower(trim((string) ($pastOrder['status'] ?? '')));
-            if (in_array($pastStatus, BLOOM_COMPLETED_ORDER_STATUSES, true)
-                && (string) ($pastOrder['normalizedAddress'] ?? '') === $normalizedAddress) {
-                $addressDeliveredBefore = true;
-                break;
-            }
-        }
-        if (!$addressDeliveredBefore) {
-            $fraudActivities[] = bloom_fraud_activity('account_takeover', BLOOM_LOCATION_MISMATCH_CODE, BLOOM_LOCATION_MISMATCH_REASON);
-        }
-    }
-}
-
 // --- 5b. Triage for THIS order only ---
 // fraudCodes / riskScore / riskLevel from this order's own activities.
 // (The customer's account-wide values are built in section 6.)
@@ -785,18 +837,7 @@ $orderRisk = bloom_build_fraud_order_fields($fraudActivities);
 // bloom_build_fraud_customer_update() also writes the account-wide
 // fraudCodes / riskScore / riskLevel (whole history, merged).
 $now = bloom_rest_now();
-// Forgive an earlier "phone far from address" sign once those orders were
-// delivered. Done BEFORE this order's own signs are merged in, so a customer
-// who keeps ordering from other places never piles up more than one open sign.
-$forgiven = bloom_forgive_location_mismatch($customer, $pastOrderRows);
-if (!empty($forgiven)) {
-    $customer = array_merge($customer, $forgiven);
-}
 $customerUpdate = bloom_build_fraud_customer_update($customer, $fraudActivities, $now);
-if (!empty($forgiven)) {
-    // build_update returns nothing when this order has no signs; save the forgiveness anyway.
-    $customerUpdate = array_merge($forgiven, $customerUpdate);
-}
 
 if ($hasHardEvidence) {
     $customerUpdate['isRestricted'] = true;
@@ -844,66 +885,100 @@ if ($hasHardEvidence) {
     ], 403);
 }
 
+// --- 6b. Use up the voucher ---
+// Done after every check that can refuse the order, and before the order is
+// written, so one voucher can never end up on two orders.
+if ($voucherCode !== null && !bloom_claim_voucher($voucherCode, $uid)) {
+    bloom_json_response([
+        'success' => false,
+        'code' => 'INVALID_VOUCHER',
+        'message' => 'That voucher has already been used.',
+    ], 409);
+}
+
 // --- 7. Sequential invoice number, transaction-safe ---
-$invoiceId = bloom_firestore_transaction_rest(function (BloomRestTransaction $tx) {
-    $year = (int) date('Y');
-    $data = $tx->get('counters', 'invoices') ?? [];
-    $nextNumber = ((int) ($data['year'] ?? 0) === $year ? (int) ($data['current'] ?? 0) : 0) + 1;
-    $id = sprintf('INV-%d-%04d', $year, $nextNumber);
-    $tx->set('counters', 'invoices', ['current' => $nextNumber, 'year' => $year], true);
-    return $id;
-});
+try {
+    $invoiceId = bloom_firestore_transaction_rest(function (BloomRestTransaction $tx) {
+        $year = (int) date('Y');
+        $data = $tx->get('counters', 'invoices') ?? [];
+        $nextNumber = ((int) ($data['year'] ?? 0) === $year ? (int) ($data['current'] ?? 0) : 0) + 1;
+        $id = sprintf('INV-%d-%04d', $year, $nextNumber);
+        $tx->set('counters', 'invoices', ['current' => $nextNumber, 'year' => $year], true);
+        return $id;
+    });
 
-// --- 8. Create the order (server-computed prices and fraud fields only) ---
-// $finalTotal was computed in section 4b (same formula).
-$orderCategories = array_values(array_unique(array_column($fraudActivities, 'category')));
+    // --- 8. Create the order (server-computed prices and fraud fields only) ---
+    // $finalTotal was computed in section 4b (same formula).
+    $voucherFields = $voucherCode === null ? [] : [
+        'voucherCode' => $voucherCode,
+        'discountPercentage' => $discountPercentage,
+        'discountAmount' => $discountAmount,
+    ];
+    $orderCategories = array_values(array_unique(array_column($fraudActivities, 'category')));
 
-$orderId = bloom_firestore_add_document_rest('orders', [
-    'user_id' => $uid,
-    'invoiceId' => $invoiceId,
-    'customer_name' => $body['name'],
-    'customerName' => $body['name'],
-    'recipientName' => $body['name'],
-    'recipientPhone' => $body['phone'],
-    'email' => $body['email'] ?? '',
-    'address' => $body['address'],
-    'normalizedAddress' => $normalizedAddress,
-    'addressSharing' => $addressSharing,          // accounts at this address, successful deliveries, limit (null = check failed)
-    'knownHousehold' => $addressKnownHousehold,   // true = shared address skipped (admin-cleared household)
-    'phone' => $normalizedPhone,
-    'payment_method' => $paymentMethod,
-    'notes' => $notes,
-    'deliverySchedule' => $deliverySchedule,   // the delivery time the customer chose
-    'items' => $items,                     // server-priced lines (real name/price)
-    'subtotal' => $subtotal,               // server-computed
-    'clientSubtotal' => $clientSubtotal,   // what the client claimed, for admin review
-    'laborCost' => $laborCost,             // AR bouquet labor (0 for regular orders)
-    'laborSeason' => $laborSeason,         // which season's rate was used (null = regular days)
-    'isCustomBouquet' => $isCustomBouquet,
-    'bouquet' => $bouquetSaved,
-    'shipping_fee' => $shippingFee,
-    'total_price' => $finalTotal,          // what PayMongo / the rider will collect
-    'branchId' => $branchId,
-    'status' => 'pending',
-    'paymentStatus' => 'Pending',
-    'locked' => false,
-    'type' => 'WEB',
-    'isGift' => $isGift,
-    'isFirstOrder' => $isFirstOrder,
-    'historyBaseline' => $historyBaseline,          // what rule 13 compared against
-    'shopAmountBaseline' => $shopAmountBaseline,    // what rule 10 compared against (null = not needed)
-    'accountAgeDays' => $accountAgeDays,            // null = not looked up / unknown
-    'fraudActivities' => $fraudActivities,
-    'fraudFlags' => array_column($fraudActivities, 'reason'),
-    'fraudCategories' => $orderCategories,
-    'fraudCodes' => $orderRisk['fraudCodes'],   // triage: this order only
-    'riskScore' => $orderRisk['riskScore'],
-    'riskLevel' => $orderRisk['riskLevel'],
-    'requestIp' => $requestIp,
-    'deviceHash' => $deviceHash,
-    'timestamp' => $now,
-    'createdAt' => $now,
-]);
+    $orderId = bloom_firestore_add_document_rest('orders', [
+        'user_id' => $uid,
+        'invoiceId' => $invoiceId,
+        'customer_name' => $body['name'],
+        'customerName' => $body['name'],
+        'recipientName' => $body['name'],
+        'recipientPhone' => $body['phone'],
+        'email' => $body['email'] ?? '',
+        'address' => $body['address'],
+        'normalizedAddress' => $normalizedAddress,
+        'addressSharing' => $addressSharing,          // accounts at this address, successful deliveries, limit (null = check failed)
+        'knownHousehold' => $addressKnownHousehold,   // true = shared address skipped (admin-cleared household)
+        'phone' => $normalizedPhone,
+        'payment_method' => $paymentMethod,
+        'notes' => $notes,
+        'deliverySchedule' => $deliverySchedule,   // {mode:'asap'[, time]} or {mode:'scheduled', date, slot}
+        'items' => $items,                     // server-priced lines (real name/price)
+        'subtotal' => $subtotal,               // server-computed
+        'clientSubtotal' => $clientSubtotal,   // what the client claimed, for admin review
+        'shipping_fee' => $shippingFee,
+        'total_price' => $finalTotal,          // what PayMongo / the rider will collect
+        'branchId' => $branchId,
+        'status' => 'pending',
+        'paymentStatus' => 'Pending',
+        'locked' => false,
+        'type' => 'WEB',
+        'isGift' => $isGift,
+        'isFirstOrder' => $isFirstOrder,
+        'historyBaseline' => $historyBaseline,          // what rule 13 compared against
+        'shopAmountBaseline' => $shopAmountBaseline,    // what rule 10 compared against (null = not needed)
+        'accountAgeDays' => $accountAgeDays,            // null = not looked up / unknown
+        'fraudActivities' => $fraudActivities,
+        'fraudFlags' => array_column($fraudActivities, 'reason'),
+        'fraudCategories' => $orderCategories,
+        'fraudCodes' => $orderRisk['fraudCodes'],   // triage: this order only
+        'riskScore' => $orderRisk['riskScore'],
+        'riskLevel' => $orderRisk['riskLevel'],
+        'requestIp' => $requestIp,
+        'deviceHash' => $deviceHash,
+        'timestamp' => $now,
+        'createdAt' => $now,
+    ] + $bouquetFields + $voucherFields);
+} catch (\Throwable $e) {
+    // The order was not saved, so the customer gets the voucher back.
+    if ($voucherCode !== null) {
+        try {
+            bloom_firestore_update_fields_rest('redemptions', $voucherCode, ['status' => 'active']);
+        } catch (\Throwable $restoreError) {
+            error_log("submit_order.php: could not restore voucher {$voucherCode}: " . $restoreError->getMessage());
+        }
+    }
+    throw $e; // the exception handler at the top answers the client
+}
+
+// Remember which order used the voucher. The order already exists, so a
+// failure here is only logged.
+if ($voucherCode !== null) {
+    try {
+        bloom_firestore_update_fields_rest('redemptions', $voucherCode, ['orderId' => $orderId, 'invoiceId' => $invoiceId]);
+    } catch (\Throwable $e) {
+        error_log('submit_order.php: could not link voucher to order: ' . $e->getMessage());
+    }
+}
 
 // --- 9. Notifications ---
 bloom_firestore_add_document_rest('notifications', [
@@ -951,7 +1026,7 @@ bloom_json_response([
     'orderId' => $orderId,
     'invoiceId' => $invoiceId,
     'subtotal' => $subtotal,
-    'laborCost' => $laborCost,
     'shippingFee' => $shippingFee,
+    'discount' => $discountAmount,
     'total' => $finalTotal,
 ]);

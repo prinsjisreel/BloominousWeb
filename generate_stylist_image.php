@@ -9,6 +9,8 @@
  *   putenv('STYLIST_DAILY_LIMIT=3');         // optional, previews per customer per day
  *   putenv('PIXAZO_QUALITY=medium');         // optional, GPT Image quality: low | medium | high
  *   putenv('STYLIST_GPT_FALLBACK=on');       // optional, "off" disables the paid GPT Image fallback
+ *   define('EXTERNAL_API_MOCK', true);       // optional TEST SWITCH. true = fake Pixazo (no credit
+ *                                            //   used), false / missing = the real Pixazo API.
  *
  * Photo edits -> 1st: Pixazo "Qwen Image 3.0 Pro" (Free Tier eligible)
  *                2nd: Pixazo "GPT Image 2.5 Flare" (wallet only) - used ONLY when Qwen
@@ -65,6 +67,17 @@ define('STYLIST_DAILY_LIMIT', max(1, (int) stylist_setting('STYLIST_DAILY_LIMIT'
 
 // The paid GPT Image fallback is ON unless this is set to "off".
 define('STYLIST_GPT_FALLBACK', strtolower(stylist_setting('STYLIST_GPT_FALLBACK', 'on')) !== 'off');
+
+// EXTERNAL_API_MOCK: the test switch. It is set in config.local.php as a plain
+//     define('EXTERNAL_API_MOCK', true);    // or false  (no quotes!)
+// When it is true this file NEVER calls Pixazo: it hands back a fake job that
+// "finishes" a few seconds later with a placeholder picture, so the whole Visual
+// Stylist flow (loading, polling, showing the image, saving the reservation) can
+// be tested for free. If config.local.php does not define it, it defaults to
+// false = the real API.
+if (!defined('EXTERNAL_API_MOCK')) {
+    define('EXTERNAL_API_MOCK', false);
+}
 
 // Usage counters live ABOVE public_html so a browser can never open them.
 define('STYLIST_STORE_DIR', dirname(__DIR__) . '/bloom_private/stylist_usage');
@@ -383,6 +396,94 @@ function stylist_start_saved_fallback(string $uid, string $requestId): ?string
 }
 
 // ---------------------------------------------------------------------
+// EXTERNAL_API_MOCK helpers (only used while the switch is true)
+// ---------------------------------------------------------------------
+
+/** Mock job ids look like "gpt-image-2-5-flare_mock-<unix time>-<random>". */
+const STYLIST_MOCK_MARKER = '_mock-';
+
+/** Makes a fake job id. It carries its own start time, so no file is needed to remember it. */
+function stylist_mock_job_id(): string
+{
+    return 'gpt-image-2-5-flare' . STYLIST_MOCK_MARKER . time() . '-' . bin2hex(random_bytes(3));
+}
+
+function stylist_is_mock_job(string $requestId): bool
+{
+    return strpos($requestId, STYLIST_MOCK_MARKER) !== false;
+}
+
+/**
+ * Pretends to be Pixazo: the job "waits" ~4s, "works" ~4s more, then is done.
+ * The app polls every 4 seconds, so it sees QUEUED -> PROCESSING -> COMPLETED.
+ */
+function stylist_mock_status(string $requestId): array
+{
+    $startedAt = 0;
+    if (preg_match('/_mock-(\d{9,12})-/', $requestId, $m)) {
+        $startedAt = (int) $m[1];
+    }
+    $age = time() - $startedAt;
+
+    if ($age < 4) {
+        return ['success' => true, 'status' => 'QUEUED', 'mock' => true];
+    }
+    if ($age < 8) {
+        return ['success' => true, 'status' => 'PROCESSING', 'mock' => true];
+    }
+    // STYLIST_TMP_URL ends with "stylist_tmp/", so cutting that off leaves the site root.
+    $siteRoot = preg_replace('~stylist_tmp/$~', '', STYLIST_TMP_URL);
+    return [
+        'success'  => true,
+        'status'   => 'COMPLETED',
+        'imageUrl' => $siteRoot . 'generate_stylist_image.php?mock_image=1',
+        'mock'     => true,
+    ];
+}
+
+/** Sends a placeholder picture (drawn with PHP's GD library, or a tiny fallback). */
+function stylist_send_mock_image(): void
+{
+    header('Cache-Control: no-store');
+
+    if (function_exists('imagecreatetruecolor')) {
+        // Draw small, then enlarge 4x: GD's built-in font is tiny, this makes the text readable.
+        $small = imagecreatetruecolor(384, 256);
+        for ($y = 0; $y < 256; $y++) {                       // soft pink -> cream gradient
+            $shade = imagecolorallocate($small, 252, 231 + (int) ($y / 12), 236 + (int) ($y / 14));
+            imageline($small, 0, $y, 383, $y, $shade);
+        }
+        $ink = imagecolorallocate($small, 120, 53, 15);
+        // x = (picture width - text width) / 2 keeps each line centred.
+        $title = 'MOCK PREVIEW';
+        $note  = 'EXTERNAL_API_MOCK is ON - no credit used';
+        imagestring($small, 5, (int) ((384 - imagefontwidth(5) * strlen($title)) / 2), 104, $title, $ink);
+        imagestring($small, 3, (int) ((384 - imagefontwidth(3) * strlen($note)) / 2), 130, $note, $ink);
+
+        $big = imagecreatetruecolor(1536, 1024);
+        imagecopyresampled($big, $small, 0, 0, 0, 0, 1536, 1024, 384, 256);
+        header('Content-Type: image/jpeg');
+        imagejpeg($big, null, 85);
+        exit;
+    }
+
+    // No GD on this server: a 1x1 pixel image still proves the download + display path works.
+    header('Content-Type: image/png');
+    echo base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+    exit;
+}
+
+// The placeholder picture is a plain GET (the app downloads "imageUrl" with a GET and
+// no login header), so it must be answered BEFORE the POST-only gate below.
+// It only exists while the switch is on.
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && isset($_GET['mock_image'])) {
+    if (!EXTERNAL_API_MOCK) {
+        stylist_fail(404, 'NOT_FOUND', 'Not found.');
+    }
+    stylist_send_mock_image();
+}
+
+// ---------------------------------------------------------------------
 // Gatekeeping: method, configuration, login
 // ---------------------------------------------------------------------
 
@@ -391,7 +492,8 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 }
 
 // A blank key means config.local.php was not found or does not set it.
-if (PIXAZO_API_KEY === '' || FIREBASE_WEB_API_KEY === '') {
+// In mock mode Pixazo is never called, so only the login key is required.
+if ((!EXTERNAL_API_MOCK && PIXAZO_API_KEY === '') || FIREBASE_WEB_API_KEY === '') {
     error_log('generate_stylist_image: PIXAZO_API_KEY or FIREBASE_WEB_API_KEY is missing from config.local.php');
     stylist_fail(503, 'NOT_CONFIGURED', 'The image service is not set up yet.');
 }
@@ -413,7 +515,13 @@ $action = (string) ($input['action'] ?? '');
 // ---------------------------------------------------------------------
 
 if ($action === 'submit') {
-    $prompt    = stylist_read_prompt($input);
+    $prompt = stylist_read_prompt($input);
+
+    if (EXTERNAL_API_MOCK) {   // test mode: no Pixazo call, no daily-limit use
+        error_log('generate_stylist_image: [MOCK] text submit answered without calling Pixazo.');
+        stylist_respond(200, ['success' => true, 'requestId' => stylist_mock_job_id(), 'status' => 'QUEUED', 'mock' => true]);
+    }
+
     $requestId = stylist_start_job($uid, [
         'url'  => PIXAZO_SUBMIT_URL,
         'body' => [
@@ -454,6 +562,11 @@ if ($action === 'edit') {
     $height = (int) $info[1];
     if ($width < 512 || $height < 512 || $width > 2048 || $height > 2048) {
         stylist_fail(400, 'INVALID_PHOTO', 'Please upload a photo between 512 and 2048 pixels.');
+    }
+
+    if (EXTERNAL_API_MOCK) {   // photo + prompt were checked above like normal; now skip Pixazo
+        error_log('generate_stylist_image: [MOCK] photo edit answered without calling Pixazo.');
+        stylist_respond(200, ['success' => true, 'requestId' => stylist_mock_job_id(), 'status' => 'QUEUED', 'mock' => true]);
     }
 
     $photoUrl = stylist_host_photo($binary);
@@ -497,6 +610,12 @@ if ($action === 'status') {
     $requestId = (string) ($input['requestId'] ?? '');
     if (!preg_match(STYLIST_JOB_ID_PATTERN, $requestId)) {
         stylist_fail(400, 'BAD_REQUEST', 'Unknown preview reference.');
+    }
+
+    // Fake jobs are answered locally. They only exist while the switch is on; with
+    // it off, a leftover mock id falls through and is refused as "not yours".
+    if (EXTERNAL_API_MOCK && stylist_is_mock_job($requestId)) {
+        stylist_respond(200, stylist_mock_status($requestId));
     }
 
     $usage = stylist_with_usage($uid, fn (array $u): array => $u); // read-only peek
@@ -545,4 +664,4 @@ if ($action === 'status') {
     stylist_respond(200, ['success' => true, 'status' => $state]); // QUEUED or PROCESSING
 }
 
-stylist_fail(400, 'UNKNOWN_ACTION', 'Unknown action.');
+stylist_fail(400, 'UNKNOWN_ACTION', 'Unknown action.');

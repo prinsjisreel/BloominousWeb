@@ -6,6 +6,8 @@
  *   - promo_code          -> internal only, never shown to customers
  *   - discount_percentage -> shown to customers as "X% Off Voucher"
  *   - points_cost         -> how many Bloom Points it costs (0 = not in catalog)
+ *   - required_spend      -> minimum items total ONE checkout needs before the
+ *                            reward can be used (0 = no minimum)
  *   - expiry_date         -> hides the reward from the catalog after this date
  * Loyalty rules (settings/loyalty_config) decide how customers EARN points.
  */
@@ -28,9 +30,11 @@ include 'templates/header.php';
     .promo-hint { font-size: 0.65rem; color: #aaa; margin-top: 4px; font-weight: 600; }
 
     .promo-form-card { display: none; background: var(--surface); padding: 3rem; border-radius: 35px; margin-bottom: 3rem; border: 1px dashed var(--primary); }
-    /* 4 columns now: code, discount %, points cost, expiry */
-    .promo-form-grid { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 20px; }
-    .promo-form-grid .span-all { grid-column: span 4; }
+    /* 5 fields: code, discount %, points cost, required spend, expiry. They wrap to fit. */
+    .promo-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 20px; }
+    .promo-form-grid .span-all { grid-column: 1 / -1; }
+    .promo-error { font-size: 0.7rem; color: #e11d48; margin-top: 4px; font-weight: 800; }
+    .promo-input.is-invalid { border-color: #e11d48; }
 
     .loyalty-card { background: var(--surface); padding: 3rem; border-radius: 35px; margin-bottom: 3rem; border: 2px solid #7B79F2; box-shadow: 0 15px 45px rgba(123, 121, 242, 0.05); }
     .loyalty-head { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
@@ -110,8 +114,14 @@ include 'templates/header.php';
                 <p class="promo-hint">Bloom Points needed to redeem it. Use 0 to keep it out of the app catalog.</p>
             </div>
             <div>
+                <label class="promo-label" for="requiredSpend">Required Spend (₱)</label>
+                <input type="number" id="requiredSpend" class="promo-input" placeholder="e.g. 2000" min="0" step="any" value="0" required>
+                <p class="promo-hint">Minimum items total in one checkout to use it. Use 0 for no minimum.</p>
+            </div>
+            <div>
                 <label class="promo-label" for="expiry">Sunset Date</label>
-                <input type="date" id="expiry" class="promo-input" required>
+                <input type="date" id="expiry" class="promo-input" max="9999-12-31" required>
+                <p id="expiryError" class="promo-error" hidden>Invalid date. Choose today or a later date.</p>
             </div>
             <button type="submit" id="saveBtn" class="btn-primary span-all" style="padding: 20px; text-transform: uppercase; letter-spacing: 2px; font-size: 0.7rem;">Authorize Protocol</button>
         </form>
@@ -154,7 +164,34 @@ include 'templates/header.php';
     const PROMO_BTN_LABEL = 'Authorize Protocol';
     const LOYALTY_BTN_LABEL = 'Save Loyalty Configuration';
 
+    // Today as "yyyy-MM-dd" in the shop's time zone (same day the server uses).
+    function todayInManila() {
+        return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Manila' });
+    }
+
+    // Shows or hides the "Invalid date" message. Returns true when the date is usable.
+    // stillTyping = true waits for a 4-digit year, so it doesn't complain mid-typing.
+    function checkExpiry(stillTyping = false) {
+        const input = document.getElementById('expiry');
+        input.min = todayInManila(); // greys out past days in the calendar
+
+        const value = input.value; // "" when empty or not a real date
+        const tooEarly = value !== '' && value < input.min;
+        const midTyping = stillTyping && value < '1000';
+        const invalid = input.validity.badInput || (tooEarly && !midTyping) || value > input.max;
+
+        document.getElementById('expiryError').hidden = !invalid;
+        input.classList.toggle('is-invalid', invalid);
+        return value !== '' && !tooEarly && value <= input.max;
+    }
+
     document.addEventListener('DOMContentLoaded', () => {
+        const expiryInput = document.getElementById('expiry');
+        expiryInput.min = todayInManila();
+        expiryInput.addEventListener('focus', () => { expiryInput.min = todayInManila(); });
+        expiryInput.addEventListener('input', () => checkExpiry(true));
+        expiryInput.addEventListener('blur', () => checkExpiry());
+
         const promosList = document.getElementById('promosList');
 
         // Real-time listener for promos
@@ -181,6 +218,11 @@ include 'templates/header.php';
                     ? `<div class="promo-cost">${cost} pts in app catalog</div>`
                     : `<div class="promo-cost promo-cost-off">Not in app catalog</div>`;
 
+                const spend = Number(p.required_spend) || 0;
+                const spendBadge = spend > 0
+                    ? `<div class="promo-cost">Min. order ₱${spend.toLocaleString('en-PH')}</div>`
+                    : `<div class="promo-cost promo-cost-off">No required spend</div>`;
+
                 html += `
                 <div class="promo-card">
                     <button onclick="deletePromo('${id}')" class="promo-delete" title="Delete voucher">
@@ -194,7 +236,9 @@ include 'templates/header.php';
                     </div>
                     <div class="promo-expiry">Expiring: ${expiry}</div>
                     ${costBadge}
+                    ${spendBadge}
                     <button onclick="setPromoCost('${id}', ${cost})" class="promo-setcost">Set Points Cost</button>
+                    <button onclick="setPromoSpend('${id}', ${spend})" class="promo-setcost">Set Required Spend</button>
                     <div class="promo-glow"></div>
                 </div>
                 `;
@@ -250,6 +294,7 @@ include 'templates/header.php';
                 const code = document.getElementById('promoCode').value.toUpperCase();
                 const discount = parseInt(document.getElementById('discount').value);
                 const pointsCost = parseInt(document.getElementById('pointsCost').value);
+                const requiredSpend = Number(document.getElementById('requiredSpend').value);
 
                 // Validate numbers before they ever reach the database
                 if (!(discount >= 1 && discount <= 100)) {
@@ -258,6 +303,14 @@ include 'templates/header.php';
                 }
                 if (!(pointsCost >= 0)) {
                     alert('Points cost must be 0 or higher.');
+                    return;
+                }
+                if (!(requiredSpend >= 0)) {
+                    alert('Required spend must be 0 or higher.');
+                    return;
+                }
+                if (!checkExpiry()) {
+                    alert('Invalid date. Choose today or a later date.');
                     return;
                 }
                 
@@ -272,11 +325,14 @@ include 'templates/header.php';
                     promo_code: code,
                     discount_percentage: discount,
                     points_cost: pointsCost,
+                    required_spend: requiredSpend,
                     expiry_date: document.getElementById('expiry').value,
                     created_at: firebase.firestore.FieldValue.serverTimestamp()
                 });
                 alert('Voucher Created Successfully!');
                 document.getElementById('addPromoForm').reset();
+                document.getElementById('expiryError').hidden = true;
+                expiryInput.classList.remove('is-invalid');
                 document.getElementById('promoform').style.display = 'none';
             } catch (err) {
                 alert('Error: ' + err.message);
@@ -301,6 +357,24 @@ include 'templates/header.php';
 
         try {
             await db.collection('promos').doc(id).update({ points_cost: newCost });
+        } catch (err) {
+            alert('Error: ' + err.message);
+        }
+    }
+
+    // Lets staff add or change the required spend of an existing promo.
+    async function setPromoSpend(id, currentSpend) {
+        const input = prompt('Minimum order amount per checkout in pesos (0 = no minimum):', currentSpend);
+        if (input === null) return; // staff pressed Cancel
+
+        const newSpend = Number(input.trim());
+        if (input.trim() === '' || !(newSpend >= 0 && Number.isFinite(newSpend))) {
+            alert('Please enter an amount, 0 or higher.');
+            return;
+        }
+
+        try {
+            await db.collection('promos').doc(id).update({ required_spend: newSpend });
         } catch (err) {
             alert('Error: ' + err.message);
         }

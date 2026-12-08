@@ -70,6 +70,8 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
     <script src="../assets/script/device_fingerprint.js"></script>
     <!-- GCash / Maya (PayMongo) client helper -->
     <script src="../assets/script/online_payment.js"></script>
+    <!-- Rewards Catalog (same rules as the app's reward_catalog.dart) -->
+    <script src="../assets/script/reward_catalog.js?v=1"></script>
     <!-- Restriction notice + appeal link (same flow as BloominousApp).
          It only draws the notice + appeal link into #restrictionNotice. This
          page locks the payment dropdown and the place-order button itself
@@ -587,6 +589,19 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                     </div>
                 </div>
             </div>
+
+            <!-- 6. Reward Voucher: tap to open the Rewards Catalog (one per order) -->
+            <div class="card">
+                <h3 class="section-title">Reward Voucher</h3>
+                <button type="button" id="rewardPickBtn" class="w-full flex items-center gap-3 p-4 rounded-2xl bg-amber-50 border border-amber-200 text-left">
+                    <i class="fa-solid fa-ticket text-[#f59e0b]"></i>
+                    <span class="flex-1 min-w-0">
+                        <span class="block text-sm font-bold text-[#1f2937]" id="rewardPickTitle">Select a reward</span>
+                        <span class="block text-xs text-[#6b7280] mt-0.5" id="rewardPickSub">Tap to open the Rewards Catalog</span>
+                    </span>
+                    <i class="fa-solid fa-chevron-right text-gray-400"></i>
+                </button>
+            </div>
         </div>
 
         <!-- Order Summary -->
@@ -598,6 +613,10 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                     <div class="flex justify-between items-center">
                         <span class="text-sm font-bold text-[#6b7280]">Subtotal</span>
                         <span class="font-bold text-[#1f2937]" id="subtotalDisplay">₱0.00</span>
+                    </div>
+                    <div class="flex justify-between items-center hidden" id="voucherRow">
+                        <span class="text-sm font-bold text-[#6b7280]" id="voucherLabel">Voucher</span>
+                        <span class="font-bold text-green-600" id="voucherDisplay"></span>
                     </div>
                     <div class="flex justify-between items-start gap-3">
                         <span class="text-sm font-bold text-[#6b7280] min-w-0 break-words" id="deliveryFeeLabel">Delivery Fee</span>
@@ -1307,7 +1326,16 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             document.getElementById('shippingDisplay').innerText = isCalculatingFee
                 ? 'Calculating...'
                 : (deliveryReady ? formatPeso(deliveryFee) : '—');
-            document.getElementById('totalDisplay').innerText = formatPeso(subtotal + (deliveryReady ? deliveryFee : 0));
+            // Reward voucher: takes a percentage off the items only, never the delivery fee.
+            const discount = window.BloomRewards
+                ? window.BloomRewards.update(cartStatus === 'ready' ? subtotal : 0)
+                : 0;
+            document.getElementById('voucherRow').classList.toggle('hidden', discount <= 0);
+            if (discount > 0) {
+                document.getElementById('voucherLabel').innerText = `Voucher (${window.BloomRewards.percent()}% off)`;
+                document.getElementById('voucherDisplay').innerText = '-' + formatPeso(discount);
+            }
+            document.getElementById('totalDisplay').innerText = formatPeso(subtotal - discount + (deliveryReady ? deliveryFee : 0));
 
             // submitOrder() reads these. Until the cart has really loaded,
             // they stay empty so an order can never be built from a guess.
@@ -2846,7 +2874,9 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
             const localPhone = validatePhoneField();
             const paymentMethod = paymentDropdown.value; // 'gcash' | 'maya' | 'cod'
             const shippingFee = deliveryFee;
-            const finalTotal = subtotal + shippingFee;
+            // Only the CODE is sent: the server looks up and checks the discount itself.
+            const voucherCode = window.BloomRewards ? window.BloomRewards.code() : null;
+            const finalTotal = subtotal - (voucherCode ? window.BloomRewards.update(subtotal) : 0) + shippingFee;
 
             if (paymentMethod === 'cod') {
                 if (sendAsGift) {
@@ -2905,7 +2935,8 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                         notes: notesInput.value.trim(),
                         // {mode:'asap'} or {mode:'scheduled', date:'yyyy-MM-dd', slot:'08:00-10:00'}
                         // (same shape the app sends)
-                        deliverySchedule: getDeliverySchedulePayload()
+                        deliverySchedule: getDeliverySchedulePayload(),
+                        ...(voucherCode ? { voucherCode: voucherCode } : {})
                     })
                 });
 
@@ -2955,6 +2986,13 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                         setButtonReady();
                         return;
                     }
+                    if (result.code === 'INVALID_VOUCHER') {
+                        // Used, expired or below its min spend: remove it so the total is right again.
+                        if (window.BloomRewards) window.BloomRewards.clear();
+                        showToast(result.message || 'That voucher cannot be used.', 'error');
+                        setButtonReady();
+                        return;
+                    }
                     if (result.code === 'RESTRICTED') {
                         // Stay on checkout: lock every payment method and show
                         // the appeal link (restriction_appeal.js also hears this).
@@ -2988,7 +3026,7 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
                         orderId: result.orderId,
                         invoiceId: result.invoiceId || '',
                         method: paymentMethod,
-                        total: finalTotal
+                        total: typeof result.total === 'number' ? result.total : finalTotal
                     });
                     placeOrderBtn.disabled = false; // let startOnlinePaymentFor manage it
                     await startOnlinePaymentFor(result.orderId);
@@ -3485,6 +3523,19 @@ if ($amount <= 0 && empty($items) && !$allowResume) {
         refreshPlaceOrderLabel();
         fetchRegions().catch(() => {}); // warm the cache so the popup opens instantly
         startCartSync();
+
+        // Rewards Catalog: redraws the totals whenever the chosen voucher changes.
+        if (window.BloomRewards) {
+            window.BloomRewards.init({
+                db: db,
+                ready: authReady,
+                onChange: renderCart,
+                toast: showToast,
+                blockedReason: () => accountIsRestrictedCurrently
+                    ? 'Your account is restricted, so rewards are paused.'
+                    : (pendingOnlineOrder ? 'Finish or discard your unpaid order first.' : '')
+            });
+        }
         loadAddressBook();
         // COD SESSION FIX — wrapped so a failure while checking a pending
         // order can never block the page from finishing its boot (the previous

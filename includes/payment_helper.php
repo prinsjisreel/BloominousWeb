@@ -125,6 +125,9 @@ class PaymentHelper
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_CUSTOMREQUEST  => $httpMethod,
             CURLOPT_TIMEOUT        => 20,
+            // Some gateways answer 403 to a request that carries no User-Agent at all
+            // (PHP's curl sends none by default), so we always introduce ourselves.
+            CURLOPT_USERAGENT      => 'BloominousWeb/1.0 (PHP/' . PHP_VERSION . ')',
             CURLOPT_HTTPHEADER     => [
                 'Content-Type: application/json',
                 'Accept: application/json',
@@ -147,7 +150,14 @@ class PaymentHelper
 
         $json = json_decode($raw, true) ?? [];
         if ($httpCode < 200 || $httpCode >= 300) {
-            $detail = $json['errors'][0]['detail'] ?? ('HTTP ' . $httpCode);
+            $detail = $json['errors'][0]['detail'] ?? null;
+            if ($detail === null) {
+                // Not a normal PayMongo error (for example an HTML block page):
+                // say what it was instead of only the number.
+                $title = preg_match('~<title[^>]*>(.*?)</title>~is', (string) $raw, $m) ? trim($m[1]) : '';
+                $text  = $title !== '' ? $title : trim(preg_replace('/\s+/', ' ', strip_tags((string) $raw)));
+                $detail = 'HTTP ' . $httpCode . ($text !== '' ? ' - ' . mb_substr($text, 0, 120) : '');
+            }
             throw new RuntimeException('PayMongo error: ' . $detail);
         }
         return $json;
@@ -208,6 +218,79 @@ class PaymentHelper
             'name'  => $order['customerName'] ?? '',
             'email' => $order['email'] ?? '',
             'phone' => $order['phone'] ?? '',
+        ]);
+        if (!empty($billing)) {
+            $attributes['billing'] = $billing;
+        }
+
+        $json = self::request('POST', '/checkout_sessions', ['data' => ['attributes' => $attributes]]);
+
+        return [
+            'id'          => $json['data']['id'],
+            'checkoutUrl' => $json['data']['attributes']['checkout_url'],
+        ];
+    }
+
+    /**
+     * Creates a hosted GCash/Maya page for a Visual Stylist RESERVATION deposit.
+     *
+     * Same idea as createCheckoutSession() above, but a reservation does not
+     * exist in Firestore yet when this runs (the app saves it right AFTER it
+     * gets the payment link), so there is no order id to put in the return
+     * URLs; it uses templates/reservation_return.php instead.
+     *
+     * $r keys: amount (pesos, computed by the SERVER from the budget),
+     *          method ('gcash' | 'maya'), customerName, email, eventDate.
+     *
+     * Returns ['id' => 'cs_...', 'checkoutUrl' => 'https://checkout.paymongo.com/...'].
+     */
+    public static function createReservationCheckoutSession(array $r): array
+    {
+        $method = self::normalizeMethod($r['method'] ?? '');
+        if (!self::isOnlineMethod($method)) {
+            throw new InvalidArgumentException('Unsupported online payment method.');
+        }
+
+        $centavos = self::toCentavos((float) ($r['amount'] ?? 0));
+        if ($centavos < self::MIN_CENTAVOS) {
+            throw new InvalidArgumentException('Online payments require a total of at least PHP 20.00.');
+        }
+
+        // Where templates/reservation_return.php lives (this is the site root). The endpoint tells us the address
+        // it was reached at; returnBaseUrl() only accepts it when it is safe (same
+        // host as APP_URL, or localhost) and otherwise falls back to APP_URL.
+        $returnBase = self::returnBaseUrl((string) ($r['returnBase'] ?? ''));
+
+        $name = trim((string) ($r['customerName'] ?? ''));
+        $eventDate = trim((string) ($r['eventDate'] ?? ''));
+        $description = 'Reservation Deposit (50%)' . ($name !== '' ? ' - ' . $name : '')
+                     . ($eventDate !== '' ? ' (' . $eventDate . ')' : '');
+
+        $attributes = [
+            'send_email_receipt'   => !empty($r['email']),
+            'show_description'     => true,
+            'show_line_items'      => true,
+            'description'          => $description,
+            'line_items'           => [[
+                'currency' => 'PHP',
+                'amount'   => $centavos,
+                'name'     => 'Bloom Reservation Booking Fee',
+                'quantity' => 1,
+            ]],
+            'payment_method_types' => [self::METHOD_MAP[$method]],
+            // PayMongo wants full https:// return links. This small page tells the
+            // customer what happened and then hands them back to the app.
+            'success_url'          => $returnBase . '/templates/reservation_return.php?status=success',
+            'cancel_url'           => $returnBase . '/templates/reservation_return.php?status=cancel',
+            'metadata'             => [
+                'type'   => 'reservation_deposit',
+                'source' => 'BloominousApp',
+            ],
+        ];
+
+        $billing = array_filter([
+            'name'  => $name,
+            'email' => $r['email'] ?? '',
         ]);
         if (!empty($billing)) {
             $attributes['billing'] = $billing;
